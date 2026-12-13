@@ -792,6 +792,27 @@
     return b ? b.sendt.slice(0, 10) : null;
   }
 
+  /**
+   * Det som er sendt til regnskap: sum eks. mva i år og totalt, per år og per sending.
+   * Regnes fra de låste linjene i hver sendte batch (samme regler som faktureringsgrunnlaget).
+   */
+  function fakturertHistorikk() {
+    var aar = Store.idag().slice(0, 4);
+    var ut = { aar: aar, iAar: 0, iAarInkl: 0, antallIAar: 0, totalt: 0, totaltInkl: 0, perAar: {}, sendinger: [] };
+    Store.sendteBatcher().forEach(function (b) {
+      var l = Store.linjerForBatch(b.id);
+      if (!l.timer.length && !l.utlegg.length) return;
+      var g;
+      try { g = Store.grunnlag(l); } catch (e) { console.error(e); return; }
+      var d = b.sendt.slice(0, 10), y = d.slice(0, 4);
+      ut.totalt += g.sum.grunnlag; ut.totaltInkl += g.sum.total;
+      ut.perAar[y] = (ut.perAar[y] || 0) + g.sum.grunnlag;
+      if (y === aar) { ut.iAar += g.sum.grunnlag; ut.iAarInkl += g.sum.total; ut.antallIAar++; }
+      ut.sendinger.push({ dato: d, linjer: l.timer.length + l.utlegg.length, timer: g.sum.timer, grunnlag: g.sum.grunnlag, total: g.sum.total });
+    });
+    return ut;
+  }
+
   function visOversikt() {
     var node = el("div", { class: "seksjon oversikt" });
     function oppdater() {
@@ -838,6 +859,27 @@
         nokkeltall("Fakturerbart salær", g ? krHel(g.sum.salaer) : "–", g && g.sum.utlegg ? "+ " + kr(g.sum.utlegg) + " utlegg" : "eks. mva"),
         nokkeltall("Aktive saker", String(aktiveSaker), Store.data().kunder.length + " kunder"));
 
+      // Fakturert: til fakturering nå, hittil i år og totalt
+      var h = fakturertHistorikk();
+      var antall = h.sendinger.length;
+      var fakturert = el("div", { class: "nokkeltall" },
+        nokkeltall("Til fakturering nå", g ? krHel(g.sum.grunnlag) : "–", g ? "eks. mva · sendes " + (i.sendingAktiv ? dato(neste) : "manuelt") : ""),
+        nokkeltall("Fakturert hittil i " + h.aar, krHel(h.iAar), "eks. mva · " + h.antallIAar + (h.antallIAar === 1 ? " sending" : " sendinger")),
+        nokkeltall("Fakturert totalt", krHel(h.totalt), "eks. mva · " + krHel(h.totaltInkl) + " inkl. mva"));
+      var aarene = Object.keys(h.perAar).sort().reverse();
+      var VIS = 6;
+      var sendtListe = antall ? el("div", null,
+        el("ul", { class: "sendinger" }, h.sendinger.slice(0, VIS).map(function (x) {
+          return el("li", { class: "sending" },
+            el("span", { class: "sending-dato" }, dato(x.dato)),
+            el("span", { class: "sending-info" }, t(x.timer) + " · " + x.linjer + (x.linjer === 1 ? " linje" : " linjer")),
+            el("strong", { class: "sending-belop" }, krHel(x.grunnlag)));
+        })),
+        antall > VIS ? el("p", { class: "sending-fot" }, "Viser de " + VIS + " siste av " + antall + " sendinger.") : null,
+        aarene.length > 1 ? el("p", { class: "sending-fot" }, aarene.map(function (y) { return y + ": " + krHel(h.perAar[y]); }).join(" · ")) : null,
+        el("p", { class: "sending-fot" }, "Beløp eks. mva. Filene ligger i OneDrive under Timeføring › Sendt."))
+        : tomTilstand("Ingenting er sendt til regnskap ennå.");
+
       // Timer per sak denne perioden
       var perSak = {};
       u.timer.forEach(function (x) { perSak[x.sakId] = perSak[x.sakId] || { timer: 0, belop: 0 }; perSak[x.sakId].timer += Number(x.timer) || 0; if (x.fakturerbar !== false) perSak[x.sakId].belop += (Number(x.timer) || 0) * (Number(x.sats) || 0); });
@@ -857,6 +899,8 @@
       erstatt(node,
         hero,
         nokkel,
+        fakturert,
+        panel("Sendt til regnskap", sendtListe),
         el("div", { class: "to-kol" },
           panel("Timer per sak denne perioden", stolper),
           panel("Siste føringer", sisteListe, { handling: el("button", { type: "button", class: "knapp tekst", onclick: function () { gaaTil("timer"); } }, "Alle føringer") })));
