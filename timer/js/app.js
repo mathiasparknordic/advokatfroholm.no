@@ -58,6 +58,7 @@
     innst: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><rect x="13" y="5" width="4" height="4"/><rect x="7" y="15" width="4" height="4"/>',
     pluss: '<path d="M12 5v14M5 12h14"/>',
     mer: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+    rapport: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>',
     ut: '<path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
     las: '<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     last: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
@@ -629,6 +630,7 @@
     { id: "saker", tittel: "Saker og kunder", kort: "Saker", ikon: "saker" },
     { id: "oppdrag", tittel: "Ny oppdragsbekreftelse", kort: "Oppdrag", ikon: "oppdrag" },
     { id: "faktura", tittel: "Fakturering", ikon: "faktura" },
+    { id: "rapport", tittel: "Rapport", ikon: "rapport" },
     { id: "innst", tittel: "Innstillinger", ikon: "innst" }
   ];
   var aktiv = "oversikt";
@@ -643,7 +645,7 @@
     Object.keys(navKnapper).forEach(function (k) {
       navKnapper[k].forEach(function (b) { if (k === id) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     });
-    var fabrikk = { oversikt: visOversikt, timer: visTimer, saker: visSaker, oppdrag: visOppdrag, faktura: visFaktura, innst: visInnst }[id];
+    var fabrikk = { oversikt: visOversikt, timer: visTimer, saker: visSaker, oppdrag: visOppdrag, faktura: visFaktura, rapport: visRapport, innst: visInnst }[id];
     visning = fabrikk(opts || {});
     erstatt(hovedEl, visning.node);
     window.scrollTo(0, 0);
@@ -713,7 +715,7 @@
 
     // Bunnmeny (mobil)
     var merKnapp = el("button", { type: "button", class: "bunn-knapp", "aria-haspopup": "dialog", onclick: visMerMeny }, ikon("mer"), el("span", null, "Mer"));
-    ["oppdrag", "faktura", "innst"].forEach(function (id) { (navKnapper[id] = navKnapper[id] || []).push(merKnapp); });
+    ["oppdrag", "faktura", "rapport", "innst"].forEach(function (id) { (navKnapper[id] = navKnapper[id] || []).push(merKnapp); });
     var bunnmeny = el("nav", { class: "bunnmeny", "aria-label": "Hovedmeny (mobil)" },
       navKnapp(SEKSJONER[0], "bunn-knapp"),
       navKnapp(SEKSJONER[1], "bunn-knapp"),
@@ -746,7 +748,7 @@
     }
     h = aapneDialog({
       tittel: "Mer", klasse: "dialog-ark",
-      innhold: el("div", { class: "mer-liste" }, valg("oppdrag"), valg("faktura"), valg("innst"),
+      innhold: el("div", { class: "mer-liste" }, valg("oppdrag"), valg("faktura"), valg("rapport"), valg("innst"),
         el("button", { type: "button", class: "mer-valg", onclick: function () { h.lukk(); avslutt(null); } }, ikon("ut"), erDemo() ? "Avslutt demo" : "Logg ut"),
         el("p", { class: "opphav opphav-mer" }, OPPHAV))
     });
@@ -1671,6 +1673,237 @@
         el("div", { class: "oppdrag-fil" }, filInput, slipp))));
     node.appendChild(skjemaOmr);
     return { node: node, oppdater: function () { /* skjemaet holdes urørt mens det redigeres */ } };
+  }
+
+  // =====================================================================
+  // Seksjon: Rapport (tallene regnes i js/rapport.js – samme beløp som Excel-grunnlaget)
+  // =====================================================================
+  var rapportValg = { periode: "hittilIAar", fra: "", til: "", grupper: "kunde", status: "alle", sti: [] };   // huskes mens appen er åpen
+  var RAPPORT_PERIODER = [["maaned", "Denne måneden"], ["forrigeMaaned", "Forrige måned"], ["kvartal", "Dette kvartalet"], ["hittilIAar", "Hittil i år"], ["iFjor", "I fjor"]];
+  var MND_LANG = ["Januar", "Februar", "Mars", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Desember"];
+  function prosent(x) { return x == null ? "–" : Math.round(x * 100) + " %"; }
+
+  function visRapport() {
+    var node = el("div", { class: "seksjon rapporter" });
+    var v = rapportValg;
+    var sisteRapport = null;
+    var GRUPPER = [["kunde", "Klient"], ["sak", "Sak"], ["maaned", "Måned"]];
+
+    function maanedNavn(nokkel) { return MND_LANG[+nokkel.slice(5, 7) - 1] + " " + nokkel.slice(0, 4); }
+    function endringTekst(naa, forrige) {
+      var e = window.Rapport.endring(naa, forrige);
+      if (e == null) return forrige === 0 && naa ? "ingenting samme periode i fjor" : "";
+      var p = Math.round(e * 100);
+      return p === 0 ? "som samme periode i fjor" : p > 0 ? "opp " + p + " % fra i fjor" : "ned " + (-p) + " % fra i fjor";
+    }
+    function segment(navn, valg, aktivt, vedEndring) {
+      var id = uid("seg");
+      var sg = el("div", { class: "segment liten", role: "radiogroup", "aria-label": navn },
+        valg.map(function (x) {
+          return [el("input", { type: "radio", name: id, id: id + x[0], value: x[0], checked: x[0] === aktivt }), el("label", { for: id + x[0] }, x[1])];
+        }));
+      sg.addEventListener("change", function (e) { vedEndring(e.target.value); });
+      return sg;
+    }
+    function periode() {
+      if (v.periode === "egen") {
+        if (!v.fra || !v.til) { var p = window.Rapport.periode("maaned", Store.idag()); v.fra = v.fra || p.fra; v.til = v.til || p.til; }
+        return { fra: v.fra, til: v.til };
+      }
+      return window.Rapport.periode(v.periode, Store.idag());
+    }
+    function filter() {
+      var f = { status: v.status };
+      v.sti.forEach(function (x) { if (x.type === "kunde") f.kundeId = x.id; if (x.type === "sak") f.sakId = x.id; });
+      return f;
+    }
+    function grupper() {
+      var sist = v.sti[v.sti.length - 1];
+      if (sist && sist.type === "kunde") return "sak";
+      if (sist && sist.type === "sak") return "linjer";
+      return v.grupper;
+    }
+    function lag(ekstra) {
+      var p = periode(), gr = grupper();
+      return window.Rapport.lag(Store.data(), Store.innst(), Object.assign({ fra: p.fra, til: p.til, grupper: gr === "linjer" ? "sak" : gr, filter: filter(), sammenlign: true }, ekstra || {}));
+    }
+
+    function oppdater(fokus) {
+      var r;
+      try { r = lag(); } catch (e) {
+        erstatt(node, filterLinje(), el("p", { class: "felt-feil", role: "alert" }, feilTekst(e)));
+        return;
+      }
+      sisteRapport = r;
+      var gr = grupper();
+      var a = r.sum, b = r.sumForrige;
+      var periodeTekst = dato(r.periode.fra) + " – " + dato(r.periode.til);
+
+      var nokkel = el("div", { class: "nokkeltall rapport-nokkel", role: "status", "aria-live": "polite" },
+        nokkeltall("Timer", t(a.timer), a.timer ? "herav " + t(a.fakturerbareTimer) + " fakturerbart (" + prosent(a.faktAndel) + ")" : "ingen timer i perioden"),
+        nokkeltall("Salær", krHel(a.honorar), (b ? endringTekst(a.honorar, b.honorar) : "") || "eks. mva"),
+        nokkeltall("Ufakturert", krHel(a.ufakturert), "fakturert " + krHel(a.fakturert)),
+        nokkeltall("Utlegg og kjøring", krHel(a.utlegg), a.km ? "herav " + String(a.km).replace(".", ",") + " km" : "eks. mva"));
+
+      var innhold;
+      if (!r.linjer.length) {
+        innhold = panel("Resultat", tomTilstand(v.sti.length || v.status !== "alle" ? "Ingen føringer med disse valgene." : "Ingen føringer i perioden.",
+          v.periode !== "hittilIAar" ? "Vis hittil i år" : null, function () { v.periode = "hittilIAar"; v.sti = []; v.status = "alle"; oppdater(); }));
+      } else if (gr === "linjer") {
+        innhold = linjePanel(r);
+      } else {
+        innhold = el("div", { class: "rapport-kol" }, trendPanel(r, gr), stolpePanel(r, gr), tabellPanel(r, gr, periodeTekst));
+      }
+      erstatt(node,
+        filterLinje(),
+        sti(),
+        el("p", { class: "rapport-periode" }, periodeTekst + (r.forrige ? " · sammenlignet med " + dato(r.forrige.fra) + " – " + dato(r.forrige.til) : "")),
+        nokkel,
+        innhold,
+        el("div", { class: "rapport-eksport" },
+          el("button", { type: "button", class: "knapp sekundaer", onclick: lastNedExcel, disabled: !r.linjer.length }, ikon("last"), "Last ned Excel"),
+          el("button", { type: "button", class: "knapp tekst rapport-skriv", onclick: function () { window.print(); } }, "Skriv ut")));
+      if (fokus) { var f = node.querySelector(fokus); if (f) f.focus(); }
+    }
+
+    function filterLinje() {
+      var p = periode();
+      // Fra/til er alltid synlige og viser valgt periode. Endres en dato, blir det en egen periode (ingen knapp valgt).
+      function sett(felt) { return function (x) { v.fra = p.fra; v.til = p.til; v[felt] = x; v.periode = "egen"; }; }
+      return el("div", { class: "rapport-filter" },
+        el("div", { class: "rapport-valg" }, el("span", { class: "rapport-etikett" }, "Periode"),
+          segment("Periode", RAPPORT_PERIODER, v.periode, function (x) { v.periode = x; oppdater(".rapport-filter .segment input:checked"); })),
+        el("div", { class: "rapport-datoer" }, datoFelt("Fra", p.fra, sett("fra")), datoFelt("Til", p.til, sett("til"))),
+        v.sti.length ? null : el("div", { class: "rapport-valg" }, el("span", { class: "rapport-etikett" }, "Grupper etter"),
+          segment("Grupper etter", GRUPPER, grupper(), function (x) { v.grupper = x; oppdater(); })),
+        el("div", { class: "rapport-valg" }, el("span", { class: "rapport-etikett" }, "Status"),
+          segment("Status", [["alle", "Alle"], ["ufakturert", "Ufakturert"], ["fakturert", "Fakturert"]], v.status, function (x) { v.status = x; oppdater(); })));
+    }
+    function datoFelt(navn, verdi, sett) {
+      var id = uid("rdato");
+      var inp = el("input", { type: "date", id: id, value: verdi, onchange: function () { if (inp.value) { sett(inp.value); oppdater("#" + id); } } });
+      return el("div", { class: "felt" }, el("label", { for: id }, navn), inp);
+    }
+
+    function sti() {
+      if (!v.sti.length) return null;
+      var ledd = [el("button", { type: "button", class: "rapport-lenke", onclick: function () { v.sti = []; oppdater(".rapport-sti button"); } }, "Alle")];
+      v.sti.forEach(function (x, i) {
+        ledd.push(el("span", { "aria-hidden": "true" }, " › "));
+        ledd.push(i === v.sti.length - 1 ? el("strong", { "aria-current": "location" }, x.navn)
+          : el("button", { type: "button", class: "rapport-lenke", onclick: function () { v.sti = v.sti.slice(0, i + 1); oppdater(".rapport-sti strong"); } }, x.navn));
+      });
+      return el("nav", { class: "rapport-sti", "aria-label": "Hvor du er i rapporten" }, ledd);
+    }
+
+    function kanKlikke(gr) { return gr === "kunde" || gr === "sak"; }
+    function klikk(gr, x) {
+      if (gr === "kunde" && x.kundeId) v.sti.push({ type: "kunde", id: x.kundeId, navn: x.navn });
+      else if (gr === "sak" && x.sakId) v.sti.push({ type: "sak", id: x.sakId, navn: x.navn });
+      else return;
+      oppdater(".rapport-sti strong");
+    }
+    function radNavn(gr, x) { return gr === "maaned" ? maanedNavn(x.nokkel) : x.navn; }
+
+    /** Søyler per måned: salær i perioden (mørk) ved siden av samme måned i fjor (lys). Vises når perioden dekker flere måneder. */
+    function trendPanel(r, gr) {
+      var fra = r.periode.fra.slice(0, 7), til = r.periode.til.slice(0, 7);
+      if (fra === til) return null;
+      var naa = gr === "maaned" ? r : lag({ grupper: "maaned", sammenlign: false });
+      var ifjor = r.forrige ? lag({ fra: r.forrige.fra, til: r.forrige.til, grupper: "maaned", sammenlign: false }) : { rader: [] };
+      function kart(x) { var m = {}; x.rader.forEach(function (y) { m[y.nokkel] = y.honorar; }); return m; }
+      var a = kart(naa), b = kart(ifjor), mnd = [];
+      for (var y = +fra.slice(0, 4), m = +fra.slice(5, 7); y + "-" + pad(m) <= til && mnd.length < 36; m === 12 ? (y++, m = 1) : m++) {
+        var k = y + "-" + pad(m);
+        mnd.push({ nokkel: k, naa: a[k] || 0, ifjor: b[(y - 1) + "-" + pad(m)] || 0 });
+      }
+      var maks = mnd.reduce(function (sum, x) { return Math.max(sum, x.naa, x.ifjor); }, 0);
+      if (!maks) return null;
+      var harIfjor = mnd.some(function (x) { return x.ifjor > 0; });
+      return panel("Salær per måned", el("div", { class: "trend-boks" },
+        el("p", { class: "trend-maks", "aria-hidden": "true" }, krHel(maks)),
+        el("ol", { class: "trend", "aria-label": "Salær per måned" }, mnd.map(function (x) {
+          return el("li", { class: "trend-kol", title: maanedNavn(x.nokkel) + ": " + krHel(x.naa) + (harIfjor ? " · i fjor " + krHel(x.ifjor) : "") },
+            el("span", { class: "trend-soyler", "aria-hidden": "true" },
+              harIfjor ? el("span", { class: "trend-s trend-ifjor", style: "height:" + (x.ifjor / maks * 100).toFixed(1) + "%" }) : null,
+              el("span", { class: "trend-s trend-naa", style: "height:" + (x.naa / maks * 100).toFixed(1) + "%" })),
+            el("span", { class: "trend-navn" }, MND_LANG[+x.nokkel.slice(5, 7) - 1].slice(0, 3).toLowerCase()),
+            el("span", { class: "skjult-fil" }, krHel(x.naa)));
+        })),
+        harIfjor ? el("p", { class: "dag-forklaring" }, el("span", { class: "fork trend-naa" }), "perioden ", el("span", { class: "fork trend-ifjor fork-ifjor" }), "samme måned i fjor") : null));
+    }
+
+    function stolpePanel(r, gr) {
+      var rader = gr === "maaned" ? r.rader : r.rader.slice(0, 8);
+      var maal = r.sum.honorar ? "honorar" : "timer";
+      var maks = rader.reduce(function (m, x) { return Math.max(m, x[maal]); }, 0) || 1;
+      var tittel = gr === "maaned" ? "Per måned" : r.rader.length > 8 ? "Største 8" : "Fordeling";
+      return panel(tittel, el("ul", { class: "stolper", "aria-hidden": "true" }, rader.map(function (x) {
+        return el("li", { class: "stolpe" },
+          el("div", { class: "stolpe-tekst" }, el("span", { class: "stolpe-navn" }, radNavn(gr, x)), x.under ? el("small", null, x.under) : null),
+          el("div", { class: "stolpe-spor" }, el("div", { class: "stolpe-fyll", style: "width:" + (x[maal] / maks * 100).toFixed(1) + "%" })),
+          el("div", { class: "stolpe-tall" }, el("strong", null, maal === "honorar" ? krHel(x.honorar) : t(x.timer)), el("small", null, maal === "honorar" ? t(x.timer) : "")));
+      })));
+    }
+
+    function tabellPanel(r, gr, periodeTekst) {
+      var navnKol = { kunde: "Klient", sak: "Sak", maaned: "Måned" }[gr];
+      var kol = [["Timer", function (x) { return t(x.timer); }], ["Fakturerbart", function (x) { return t(x.fakturerbareTimer); }],
+        ["Salær", function (x) { return kr(x.honorar); }], ["Utlegg", function (x) { return x.utlegg ? kr(x.utlegg) : "–"; }],
+        ["Ufakturert", function (x) { return x.ufakturert ? kr(x.ufakturert) : "–"; }],
+        ["Eff. timepris", function (x) { return x.effektivTimepris == null ? "–" : krHel(x.effektivTimepris); }]];
+      return panel("Tabell", el("div", { class: "tabell-boks" }, el("table", { class: "tabell rapport-tabell" },
+        el("caption", { class: "skjult-fil" }, navnKol + ", " + periodeTekst),
+        el("thead", null, el("tr", null, el("th", { scope: "col" }, navnKol), kol.map(function (k) { return el("th", { scope: "col", class: "tall" }, k[0]); }))),
+        el("tbody", null, r.rader.map(function (x) {
+          var navn = radNavn(gr, x);
+          return el("tr", null,
+            el("th", { scope: "row", "data-etikett": navnKol }, kanKlikke(gr)
+              ? el("button", { type: "button", class: "rapport-lenke rapport-ned", onclick: function () { klikk(gr, x); } }, navn) : navn,
+              x.under ? el("small", { class: "rapport-under" }, x.under) : null),
+            kol.map(function (k) { return el("td", { class: "tall", "data-etikett": k[0] }, k[1](x)); }));
+        })),
+        el("tfoot", null, el("tr", null, el("th", { scope: "row" }, "Sum"),
+          kol.map(function (k) { return el("td", { class: "tall", "data-etikett": k[0] }, k[1](r.sum)); }))))),
+        { handling: el("p", { class: "felt-hint rapport-forklaring" }, "Eff. timepris = salær delt på alle timer.") });
+    }
+
+    function linjePanel(r) {
+      var TYPE = { time: "Timer", utlegg: "Utlegg", km: "Kjøring" };
+      return panel("Føringer", el("div", { class: "tabell-boks" }, el("table", { class: "tabell rapport-tabell" },
+        el("caption", { class: "skjult-fil" }, "Føringer"),
+        el("thead", null, el("tr", null, ["Dato", "Beskrivelse", "Timer", "Beløp", "Status"].map(function (h, i) { return el("th", { scope: "col", class: i >= 2 && i <= 3 ? "tall" : null }, h); }))),
+        el("tbody", null, r.linjer.slice().sort(function (a, b) { return a.linje.dato < b.linje.dato ? 1 : -1; }).map(function (x) {
+          var l = x.linje, tid = x.type === "time";
+          return el("tr", null,
+            el("td", { "data-etikett": "Dato" }, dato(l.dato)),
+            el("td", { "data-etikett": "Beskrivelse" }, l.beskrivelse || TYPE[x.type]),
+            el("td", { class: "tall", "data-etikett": "Timer" }, tid ? t(l.timer) : TYPE[x.type]),
+            el("td", { class: "tall", "data-etikett": "Beløp" }, kr(x.belop)),
+            el("td", { "data-etikett": "Status" }, x.fakturert ? "Fakturert" : tid && l.fakturerbar === false ? "Ikke fakturerbar" : "Ufakturert"));
+        })),
+        el("tfoot", null, el("tr", null, el("th", { scope: "row", colspan: "2" }, "Sum"),
+          el("td", { class: "tall", "data-etikett": "Timer" }, t(r.sum.timer)), el("td", { class: "tall", "data-etikett": "Beløp" }, kr(r.sum.grunnlag)), el("td", null, ""))))));
+    }
+
+    async function lastNedExcel() {
+      var r = sisteRapport;
+      if (!r) return;
+      try {
+        var gr = grupper();
+        var buf = await window.Faktura.lagRapportXlsx(r, Store.innst(), {
+          gruppeNavn: { kunde: "Klient", sak: "Sak", linjer: "Sak", maaned: "Måned" }[gr],
+          radNavn: function (x) { return radNavn(gr, x); },
+          sak: Store.sak, kunde: Store.kunde,
+          periodeTekst: dato(r.periode.fra) + " – " + dato(r.periode.til),
+          filterTekst: v.sti.map(function (x) { return x.navn; }).join(" › ") + (v.status !== "alle" ? (v.sti.length ? " · " : "") + (v.status === "fakturert" ? "Fakturert" : "Ufakturert") : "")
+        });
+        lastNed(buf, "Rapport " + r.periode.fra + " til " + r.periode.til + ".xlsx");
+      } catch (e) { toast("Kunne ikke lage Excel-fila: " + feilTekst(e), "feil"); }
+    }
+
+    oppdater();
+    return { node: node, oppdater: function () { oppdater(); } };
   }
 
   // =====================================================================

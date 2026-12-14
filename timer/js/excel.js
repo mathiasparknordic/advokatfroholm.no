@@ -215,10 +215,10 @@
   }
 
   // Skriver tittelblokk (rad 1–3) og returnerer overskriftsradnummer (5).
-  function tittelblokk(ws, antallKol, undertittel, info) {
+  function tittelblokk(ws, antallKol, undertittel, info, tittel) {
     ws.getRow(1).height = 26;
     var t = ws.getCell("A1");
-    t.value = undertittel ? TITTEL + " – " + undertittel : TITTEL;
+    t.value = tittel || (undertittel ? TITTEL + " – " + undertittel : TITTEL);
     t.font = { name: FONT, size: 15, bold: true, color: { argb: FARGE.gronn } };
     t.alignment = { vertical: "middle" };
     for (var c = 1; c <= antallKol; c++) {
@@ -503,9 +503,128 @@
     });
   }
 
+
+  /* ------------------------------------------------------------------ */
+  /* Rapport (Rapport.lag i rapport.js) – bare til nedlasting, aldri til Sendt-mappa */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * opt: { periodeTekst, gruppeNavn, filterTekst, sak(id), kunde(id) }
+   * Ark: Sammendrag (nøkkeltall og i fjor), Per gruppe (sumrad med formler), Linjer (alle linjer bak tallene).
+   */
+  function lagRapportXlsx(r, innstillinger, opt) {
+    opt = opt || {};
+    var ExcelJS = root.ExcelJS;
+    if (!ExcelJS) return Promise.reject(new Error("ExcelJS er ikke lastet."));
+    var naa = (innstillinger && Object.prototype.toString.call(innstillinger._naa) === "[object Date]") ? innstillinger._naa : new Date();
+    var tittel = "Rapport – " + FIRMA;
+    var generert = norskDato(isoDato(naa)) + " kl. " + pad(naa.getHours()) + ":" + pad(naa.getMinutes());
+    var periodeTekst = opt.periodeTekst || (norskDato(r.periode.fra) + " – " + norskDato(r.periode.til));
+    var info = "Periode: " + periodeTekst + "     Generert: " + generert + (opt.filterTekst ? "     " + opt.filterTekst : "");
+    var gruppeNavn = opt.gruppeNavn || "Klient";
+
+    var wb = new ExcelJS.Workbook();
+    wb.creator = FIRMA; wb.company = FIRMA; wb.title = tittel; wb.created = naa; wb.modified = naa;
+    wb.calcProperties = { fullCalcOnLoad: true };
+
+    function hode(ws, defs, hr) {
+      var h = ws.getRow(hr);
+      defs.forEach(function (d, i) { h.getCell(i + 1).value = d.navn; h.getCell(i + 1).alignment = { horizontal: d.just || "left" }; });
+      stilOverskrift(h, defs.length);
+    }
+
+    /* ---------- Sammendrag ---------- */
+    var sumDefs = [
+      { key: "navn", navn: "", bredde: 34 },
+      { key: "naa", navn: "Perioden", bredde: 18, just: "right" },
+      { key: "ifjor", navn: "Samme periode i fjor", bredde: 20, just: "right" },
+      { key: "endring", navn: "Endring", bredde: 12, just: "right", fmt: "+0%;-0%;0%" }
+    ];
+    var ws0 = wb.addWorksheet("Sammendrag", { properties: { tabColor: { argb: FARGE.gronn } } });
+    settKolonner(ws0, sumDefs);
+    var hr0 = tittelblokk(ws0, sumDefs.length, null, info, tittel);
+    hode(ws0, sumDefs, hr0);
+    var a = r.sum, b = r.sumForrige;
+    var nokler = [
+      ["Timer", "timer", FMT_TIMER], ["Fakturerbare timer", "fakturerbareTimer", FMT_TIMER],
+      ["Salær", "honorar", FMT_BELOP], ["Utlegg og kjøring", "utlegg", FMT_BELOP], ["Kilometer", "km", "0.0"],
+      ["Sum eks. mva", "grunnlag", FMT_BELOP], ["Fakturert (sendt til regnskap)", "fakturert", FMT_BELOP],
+      ["Ufakturert", "ufakturert", FMT_BELOP], ["Effektiv timepris", "effektivTimepris", FMT_BELOP]
+    ];
+    var rr = hr0 + 1;
+    nokler.forEach(function (n) {
+      var v = a[n[1]], f = b ? b[n[1]] : null;
+      var rad = skrivRad(ws0, rr, sumDefs, [n[0], v == null ? null : v, f == null ? null : f, (b && f) ? (v - f) / Math.abs(f) : null]);
+      rad.getCell(2).numFmt = n[2]; rad.getCell(3).numFmt = n[2];
+      rr++;
+    });
+    oppsettArk(ws0, sumDefs, hr0, rr - 1, false);
+    ws0.autoFilter = null;
+
+    /* ---------- Per gruppe ---------- */
+    var gDefs = [
+      { key: "navn", navn: gruppeNavn, bredde: 34, bryt: true },
+      { key: "timer", navn: "Timer", bredde: 10, fmt: FMT_TIMER, just: "right" },
+      { key: "fakt", navn: "Fakturerbare timer", bredde: 12, fmt: FMT_TIMER, just: "right" },
+      { key: "honorar", navn: "Salær", bredde: 14, fmt: FMT_BELOP, just: "right" },
+      { key: "utlegg", navn: "Utlegg og kjøring", bredde: 14, fmt: FMT_BELOP, just: "right" },
+      { key: "grunnlag", navn: "Sum eks. mva", bredde: 15, fmt: FMT_BELOP, just: "right" },
+      { key: "fakturert", navn: "Fakturert", bredde: 14, fmt: FMT_BELOP, just: "right" },
+      { key: "ufakturert", navn: "Ufakturert", bredde: 14, fmt: FMT_BELOP, just: "right" },
+      { key: "eff", navn: "Effektiv timepris", bredde: 13, fmt: FMT_BELOP, just: "right" }
+    ];
+    var ws1 = wb.addWorksheet(("Per " + String(gruppeNavn).toLowerCase()).replace(/[\\/*?:\[\]]/g, "").slice(0, 31));
+    settKolonner(ws1, gDefs);
+    var hr1 = tittelblokk(ws1, gDefs.length, null, info, tittel);
+    hode(ws1, gDefs, hr1);
+    var r1 = hr1 + 1;
+    r.rader.forEach(function (x) {
+      skrivRad(ws1, r1, gDefs, [(opt.radNavn ? opt.radNavn(x) : x.navn) + (x.under ? " (" + x.under + ")" : ""), x.timer, x.fakturerbareTimer, x.honorar, x.utlegg, x.grunnlag, x.fakturert, x.ufakturert, x.effektivTimepris]);
+      r1++;
+    });
+    sumRad(ws1, r1, gDefs, hr1 + 1, r1 - 1, ["timer", "fakt", "honorar", "utlegg", "grunnlag", "fakturert", "ufakturert"],
+      { timer: a.timer, fakt: a.fakturerbareTimer, honorar: a.honorar, utlegg: a.utlegg, grunnlag: a.grunnlag, fakturert: a.fakturert, ufakturert: a.ufakturert }, null, "SUBTOTAL");
+    oppsettArk(ws1, gDefs, hr1, r1 - 1, true);
+
+    /* ---------- Linjer ---------- */
+    var lDefs = [
+      { key: "dato", navn: "Dato", bredde: 11, fmt: FMT_DATO },
+      { key: "type", navn: "Type", bredde: 11 },
+      { key: "kunde", navn: "Klient", bredde: 26, bryt: true },
+      { key: "saksnr", navn: "Saksnr.", bredde: 10 },
+      { key: "sak", navn: "Sak", bredde: 28, bryt: true },
+      { key: "beskr", navn: "Beskrivelse", bredde: 36, bryt: true },
+      { key: "timer", navn: "Timer", bredde: 9, fmt: FMT_TIMER, just: "right" },
+      { key: "sats", navn: "Timepris", bredde: 11, fmt: FMT_BELOP, just: "right" },
+      { key: "belop", navn: "Beløp eks. mva", bredde: 14, fmt: FMT_BELOP, just: "right" },
+      { key: "status", navn: "Status", bredde: 14 }
+    ];
+    var ws2 = wb.addWorksheet("Linjer");
+    settKolonner(ws2, lDefs);
+    var hr2 = tittelblokk(ws2, lDefs.length, null, info, tittel);
+    hode(ws2, lDefs, hr2);
+    var TYPE = { time: "Timer", utlegg: "Utlegg", km: "Kjøring", fastpris: "Fastpris", fravaer: "Fravær" };
+    var r2 = hr2 + 1;
+    r.linjer.forEach(function (x) {
+      var l = x.linje, sak = (opt.sak && opt.sak(l.sakId)) || {}, kunde = (opt.kunde && opt.kunde(sak.kundeId)) || {};
+      var tid = x.type === "time" || x.type === "fravaer";
+      skrivRad(ws2, r2, lDefs, [excelDato(l.dato), TYPE[x.type], kunde.navn || "", sak.saksnr || "", sak.navn || "", l.beskrivelse || "",
+        tid ? Number(l.timer) || 0 : null, tid && l.fakturerbar !== false ? x.sats : null, x.belop,
+        x.fakturert ? "Fakturert" : (tid && l.fakturerbar === false ? "Ikke fakturerbar" : "Ufakturert")]);
+      r2++;
+    });
+    sumRad(ws2, r2, lDefs, hr2 + 1, r2 - 1, ["timer", "belop"], { timer: a.timer, belop: a.grunnlag }, null, "SUBTOTAL");
+    oppsettArk(ws2, lDefs, hr2, r2 - 1, true);
+
+    return wb.xlsx.writeBuffer().then(function (buf) {
+      return buf.buffer ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : buf;
+    });
+  }
+
   root.Faktura = {
     grunnlag: grunnlag,
     lagXlsx: lagXlsx,
+    lagRapportXlsx: lagRapportXlsx,
     filnavn: filnavn
   };
 })(typeof window !== "undefined" ? window : this);

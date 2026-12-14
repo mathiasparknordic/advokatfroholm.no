@@ -740,3 +740,65 @@ kbd { font: inherit; font-size: 11px; font-weight: 600; border: 1px solid curren
   .sending { grid-template-columns: 1fr auto; }
   .sending-info { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* ---------- Rapport (hentet fra produktversjonen) ---------- */
+.rapporter { display: grid; gap: 16px; }
+.rapport-filter { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; }
+.rapport-valg { display: grid; gap: 6px; min-width: 0; max-width: 100%; }
+.rapport-etikett { font-size: 12.5px; font-weight: 600; color: var(--demp); }
+.rapport-datoer { display: grid; grid-template-columns: repeat(2, minmax(150px, 180px)); gap: 12px; }
+.rapport-datoer .felt { min-width: 0; gap: 6px; }
+.rapport-datoer label { font-size: 12.5px; font-weight: 600; color: var(--demp); }
+.rapport-datoer input { width: 100%; min-width: 0; box-sizing: border-box; }
+.rapport-datoer input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; text-align: left; }
+.rapport-sti { font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.rapport-lenke { background: none; border: 0; padding: 0; font: inherit; color: var(--gronn); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.rapport-lenke:hover { color: var(--messing-tekst); }
+.rapport-ned { font-weight: 600; }
+.rapport-under { display: block; color: var(--demp); font-weight: 400; font-size: 12.5px; }
+.rapport-periode { color: var(--demp); font-size: 13.5px; margin: -6px 0 0; }
+.rapport-nokkel { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.rapport-nokkel .nokkel:first-child { grid-column: auto; }
+.rapport-nokkel .nokkel-verdi { font-size: clamp(20px, 1.7vw, 28px); }
+.rapport-tabell tbody th { font-weight: 500; border-bottom: 1px solid var(--linje); }
+.rapport-tabell tbody th .rapport-ned { white-space: normal; }
+.rapport-eksport { display: flex; flex-wrap: wrap; gap: 12px; }
+.rapport-forklaring { margin: 0; }
+.rapport-kol { display: grid; gap: 16px; }
+@media (min-width: 1100px) { .rapport-kol .stolper { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; } }
+@media (max-width: 899px) { .rapport-nokkel { grid-template-columns: repeat(2, 1fr); } }
+.trend-boks { display: grid; gap: 6px; }
+.trend-maks { margin: 0; font-size: 12px; color: var(--demp); border-bottom: 1px dashed var(--linje); padding-bottom: 2px; }
+.trend { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; align-items: end; }
+.trend-kol { display: grid; gap: 4px; justify-items: center; min-width: 0; }
+.trend-soyler { display: flex; gap: 2px; align-items: flex-end; justify-content: center; width: 100%; height: 150px; border-bottom: 1px solid var(--linje); }
+.trend-s { flex: 1; max-width: 18px; min-height: 1px; }
+.trend-naa { background: var(--gronn); }
+.trend-ifjor { background: #A9B8B2; }
+.trend-navn { font-size: 11px; color: var(--demp); white-space: nowrap; }
+.trend-kol:hover .trend-naa { background: var(--messing); }
+.dag-forklaring { margin: 0; font-size: 12px; color: var(--demp); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.fork { display: inline-block; width: 10px; height: 10px; }
+.fork-ifjor { margin-left: 8px; }
+@media (max-width: 640px) {
+  .rapport-nokkel .nokkel-verdi { font-size: 21px; }
+  .rapport-nokkel .nokkel { padding: 12px 12px 14px; }
+  /* Mobil: valgene brytes i et rutenett i stedet for å dras sidelengs */
+  .rapport-valg { width: 100%; }
+  .rapport-valg .segment { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 0; padding: 1px; width: 100%; }
+  .rapport-valg .segment label { background: var(--hvit); border: 0 !important; box-shadow: 0 0 0 1px var(--gronn); justify-content: center; text-align: center; padding: 6px 4px; line-height: 1.2; }
+  .rapport-valg .segment input:checked + label { background: var(--gronn); }
+  .rapport-datoer { width: 100%; grid-template-columns: 1fr 1fr; }
+  .rapport-tabell tbody th { display: block; border: 0; padding: 0 0 4px; font-weight: 700; color: var(--gronn); }
+  .rapport-tabell tbody td:nth-child(2) { display: flex; text-align: right; font-weight: 400; color: inherit; }
+  .rapport-tabell tbody td:nth-child(2)::before { content: attr(data-etikett); }
+  .rapport-tabell tbody td:nth-child(1) { font-weight: 400; color: inherit; }
+  .rapport-skriv { display: none; }
+  .rapport-eksport .knapp { flex: 1; justify-content: center; }
+}
+@media print {
+  .sidenav, .topp, .bunnmeny, .rapport-filter, .rapport-eksport, .toast-omr, .demo-banner, .rapport-sti button { display: none !important; }
+  .rapporter .panel { break-inside: avoid; }
+  .tabell thead { display: table-header-group; }
+  .tabell tr { break-inside: avoid; }
+}
