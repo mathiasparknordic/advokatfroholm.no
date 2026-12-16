@@ -137,7 +137,7 @@
 
   var FIRMA = { navn: "Advokat Geir Frøholm AS", orgnr: "929 196 325" };
   // VERSJON vises i menyen og må økes sammen med ?v= i index.html ved hver publisering, så nettleseren henter nye filer.
-  var VERSJON = "2026-12-16.3";
+  var VERSJON = "2026-12-16.4";
   var OPPHAV = "© 2026 Mathias Frøholm · Alle rettigheter forbeholdt";
   function prisGrenser() {
     var O = window.Oppdrag || {};
@@ -166,11 +166,17 @@
   // Varsler (toast) og dialoger
   // =====================================================================
   var toastOmr;
-  function toast(tekst, type) {
+  function toast(tekst, type, valg) {
     if (!toastOmr) return;
-    var n = el("div", { class: "toast toast-" + (type || "info"), role: type === "feil" ? "alert" : "status" }, tekst);
+    valg = valg || {};
+    var n = el("div", { class: "toast toast-" + (type || "info"), role: type === "feil" ? "alert" : "status" }, el("span", null, tekst));
+    function bort() { n.classList.add("ut"); setTimeout(function () { n.remove(); }, 300); }
+    if (valg.handling) {
+      n.classList.add("toast-handling");
+      n.appendChild(el("button", { type: "button", class: "toast-knapp", onclick: function () { bort(); valg.handling.fn(); } }, valg.handling.tekst));
+    }
     toastOmr.appendChild(n);
-    setTimeout(function () { n.classList.add("ut"); setTimeout(function () { n.remove(); }, 300); }, type === "feil" ? 9000 : 4500);
+    setTimeout(bort, valg.varighet || (type === "feil" ? 9000 : 6000));
   }
 
   /** Åpner en modal dialog. Returnerer { dialog, lukk }. */
@@ -193,7 +199,10 @@
       if (opts.vedLukk) opts.vedLukk(verdi);
     }
     d.addEventListener("cancel", function (e) { e.preventDefault(); lukk(); });
-    d.addEventListener("click", function (e) { if (e.target === d) lukk(); });
+    // Lukk bare når både trykk og slipp skjer på selve bakgrunnen (ikke når et valg i en liste lukker lista under pekeren).
+    var nedPaaBakgrunn = false;
+    d.addEventListener("mousedown", function (e) { nedPaaBakgrunn = e.target === d; });
+    d.addEventListener("click", function (e) { if (e.target === d && nedPaaBakgrunn) lukk(); nedPaaBakgrunn = false; });
     d.showModal();
     var forste = opts.fokus ? d.querySelector(opts.fokus) : null;
     if (forste) forste.focus();
@@ -297,7 +306,7 @@
       el("label", { for: id }, o.etikett || "Sak"), el("div", { class: "kombo-boks" }, ikon("sok", "kombo-ikon"), input, liste), valgtEl, feilEl);
 
     function kandidater() {
-      return Store.data().saker.filter(function (s) { return s.status !== "avsluttet" || s.id === valgt; })
+      return Store.data().saker.filter(function (s) { return s.id !== o.utelat && (s.status !== "avsluttet" || s.id === valgt); })
         .sort(function (a, b) { return String(b.opprettet).localeCompare(String(a.opprettet)); });
     }
     function tekstFor(s) { return s.saksnr + " · " + kundeNavn(s.kundeId) + " – " + s.navn; }
@@ -615,20 +624,42 @@
     return form;
   }
 
+  /** Siste føring som ble lagret i denne økten – vises øverst under «Førte timer». */
+  var sistFort = null;
+  function linjeTekst(l) {
+    var s = Store.sak(l.sakId);
+    return (l.belop !== undefined ? kr(l.belop) : t(l.timer)) + " på " + (s ? kundeNavn(s.kundeId) + " – " + s.saksnr + " " + s.navn : "(ukjent sak)");
+  }
+
   function hurtigforing(forhånd) {
     if (!Store.data().saker.some(function (s) { return s.status !== "avsluttet"; })) {
       toast("Opprett en sak først – under Saker og kunder eller Ny oppdragsbekreftelse.", "info");
       gaaTil("saker");
       return;
     }
-    var h;
+    var h, fortsett = false;
+    var kvittering = el("p", { class: "foring-kvittering", role: "status", hidden: true });
+    var flere = el("button", { type: "submit", class: "knapp sekundaer" }, "Lagre og før ny");
     var skjema = foringsskjema(Object.assign({}, forhånd || {}, {
+      ekstraKnapper: flere,
       vedLagret: function (res, type) {
+        sistFort = { id: res.id, utlegg: type === "utlegg" };
+        if (visning && visning.oppdater) visning.oppdater();
+        var tekst = (type === "utlegg" ? "Utlegget er lagret: " : "Føringen er lagret: ") + linjeTekst(res) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".";
+        if (fortsett) {
+          fortsett = false;
+          kvittering.textContent = tekst + " Du kan føre neste.";
+          kvittering.hidden = false;
+          skjema.fokuser();
+          return;
+        }
         h.lukk();
-        toast(type === "utlegg" ? "Utlegget er lagret." : "Føringen er lagret: " + t(res.timer) + " på " + (Store.sak(res.sakId) || {}).saksnr + " – " + kundeNavn((Store.sak(res.sakId) || {}).kundeId) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".", "ok");
+        toast(tekst, "ok", { varighet: 9000 });
       }
     }));
-    h = aapneDialog({ tittel: "Før timer", innhold: skjema, klasse: "dialog-foring" });
+    // Hvilken knapp som ble brukt avgjør om dialogen blir stående. Enter i et felt = «Lagre føring».
+    skjema.addEventListener("click", function (e) { if (e.target && e.target.type === "submit") fortsett = e.target === flere; }, true);
+    h = aapneDialog({ tittel: "Før timer", innhold: [kvittering, skjema], klasse: "dialog-foring" });
     skjema.fokuser();
   }
 
@@ -649,8 +680,117 @@
         toast(erUtlegg ? "Utlegget er slettet." : "Føringen er slettet.", "ok");
       } catch (e) { toast(feilTekst(e), "feil"); }
     } }, "Slett");
-    var skjema = foringsskjema({ linje: linje, type: erUtlegg ? "utlegg" : "time", ekstraKnapper: slett, vedLagret: function () { h.lukk(); toast("Endringene er lagret.", "ok"); } });
-    h = aapneDialog({ tittel: erUtlegg ? "Rediger utlegg" : "Rediger føring", innhold: skjema, klasse: "dialog-foring" });
+    var flytt = el("button", { type: "button", class: "knapp sekundaer", onclick: function () { h.lukk(); flyttDialog([linje]); } }, "Flytt til annen sak");
+    var s0 = Store.sak(linje.sakId);
+    var hvor = el("p", { class: "foring-hvor" }, "Ført på: ", el("strong", null, s0 ? kundeNavn(s0.kundeId) : "(ukjent klient)"), s0 ? " – " + s0.saksnr + " " + s0.navn : "");
+    var skjema = foringsskjema({ linje: linje, type: erUtlegg ? "utlegg" : "time", ekstraKnapper: [flytt, slett], vedLagret: function (res) { h.lukk(); toast("Endringene er lagret: " + linjeTekst(res) + ".", "ok"); } });
+    h = aapneDialog({ tittel: erUtlegg ? "Rediger utlegg" : "Rediger føring", innhold: [hvor, skjema], klasse: "dialog-foring" });
+  }
+
+  // =====================================================================
+  // Flytte føringer som er ført på feil sak
+  // =====================================================================
+  function flyttDialog(linjer, vedFerdig) {
+    linjer = linjer.filter(function (l) { return !Store.erLast(l); });
+    if (!linjer.length) { toast("Føringer som er sendt til regnskap kan ikke flyttes.", "info"); return; }
+    var h;
+    var timer = linjer.filter(function (l) { return l.belop === undefined; });
+    var fraSaker = {};
+    linjer.forEach(function (l) { fraSaker[l.sakId] = true; });
+    var fraIder = Object.keys(fraSaker);
+    var valgteIder = {};
+    linjer.forEach(function (l) { valgteIder[l.id] = true; });
+    // Kjøring som er koblet til en time følger alltid med.
+    var km = Store.data().utlegg.filter(function (u) { return u.timeId && valgteIder[u.timeId] && !valgteIder[u.id]; });
+    function sakTekst(id) { var s = Store.sak(id); return s ? kundeNavn(s.kundeId) + " – " + s.saksnr + " " + s.navn : "(ukjent sak)"; }
+
+    var hva;
+    if (linjer.length === 1) {
+      var l = linjer[0];
+      hva = [
+        el("p", null, el("span", { class: "flytt-etikett" }, "Flytter"), el("strong", null, l.belop !== undefined ? kr(l.belop) : t(l.timer)), " · " + dato(l.dato) + (l.beskrivelse ? " · " + l.beskrivelse : "")),
+        el("p", null, el("span", { class: "flytt-etikett" }, "Fra"), el("strong", null, sakTekst(l.sakId)))
+      ];
+    } else {
+      var sumT = timer.reduce(function (a, x) { return a + Number(x.timer || 0); }, 0);
+      hva = [
+        el("p", null, el("span", { class: "flytt-etikett" }, "Flytter"), el("strong", null, linjer.length + " føringer"), sumT ? " · " + t(sumT) : ""),
+        el("p", null, el("span", { class: "flytt-etikett" }, "Fra"), ""),
+        el("ul", { class: "flytt-fra" }, fraIder.map(function (id) {
+          var n = linjer.filter(function (x) { return x.sakId === id; }).length;
+          return el("li", null, el("strong", null, sakTekst(id)), " (" + n + (n === 1 ? " føring)" : " føringer)"));
+        }))
+      ];
+    }
+    var info = el("div", { class: "flytt-info", "aria-live": "polite" });
+    var ok = el("button", { type: "button", class: "knapp", disabled: true }, "Flytt");
+    var avbryt = el("button", { type: "button", class: "knapp sekundaer", onclick: function () { h.lukk(); } }, "Avbryt");
+    var velger = sakVelger({ etikett: "Til sak", verdi: "", utelat: fraIder.length === 1 ? fraIder[0] : null, vedEndring: tegn });
+
+    function tegn() {
+      var til = Store.sak(velger.verdi());
+      tom(info);
+      var skalFlyttes = til ? linjer.filter(function (x) { return x.sakId !== til.id; }) : [];
+      ok.disabled = !skalFlyttes.length;
+      ok.textContent = til ? "Flytt til " + kundeNavn(til.kundeId) : "Flytt";
+      if (!til) return;
+      info.appendChild(el("p", null, el("span", { class: "flytt-etikett" }, "Til"), el("strong", null, sakTekst(til.id))));
+      if (!skalFlyttes.length) { info.appendChild(el("p", { class: "felt-feil" }, "Føringene står allerede på denne saken.")); return; }
+      var for_ = 0, etter = 0, nyPris = 0, avvik = 0, gml = null;
+      timer.forEach(function (x) {
+        if (x.sakId === til.id) return;
+        var fra = Store.sak(x.sakId);
+        var fakt = x.fakturerbar !== false;
+        var folger = fra && Number(x.sats) === Number(fra.timepris);
+        var nySats = folger ? Number(til.timepris) || 0 : Number(x.sats);
+        if (folger && nySats !== Number(x.sats)) { nyPris++; gml = Number(x.sats); }
+        if (!folger) avvik++;
+        if (fakt) { for_ += Number(x.timer) * Number(x.sats); etter += Number(x.timer) * nySats; }
+      });
+      if (nyPris) {
+        info.appendChild(el("p", { class: "flytt-pris" }, (timer.length === 1
+          ? "Timeprisen endres fra " + krHel(gml) + " til " + krHel(til.timepris) + ", som er satsen på den nye saken."
+          : "Timeprisen følger den nye saken (" + krHel(til.timepris) + ") for " + nyPris + (nyPris === 1 ? " føring." : " føringer.")) +
+          (for_ !== etter ? " Beløp: " + kr(for_) + " → " + kr(etter) + "." : "")));
+      }
+      if (avvik) info.appendChild(el("p", null, avvik === 1 && timer.length === 1 ? "Føringen har avvikende timesats (" + krHel(timer[0].sats) + "). Den beholdes." : avvik + (avvik === 1 ? " føring har" : " føringer har") + " avvikende timesats. Den beholdes."));
+      if (km.length) {
+        var kmSum = km.reduce(function (a, u) { return a + Number(u.belop || 0); }, 0);
+        info.appendChild(el("p", null, "Kjøringen som ble ført sammen med " + (timer.length === 1 ? "timen" : "timene") + " (" + kr(kmSum) + ") flyttes også."));
+      }
+    }
+
+    ok.addEventListener("click", async function () {
+      var til = Store.sak(velger.verdi());
+      if (!til) return;
+      ok.disabled = true;
+      try {
+        var bilde = await Store.flyttLinjer(linjer.map(function (x) { return x.id; }), til.id);
+        var fraNavn = fraIder.length === 1 ? kundeNavn((Store.sak(fraIder[0]) || {}).kundeId) : "flere saker";
+        var samme = fraIder.length === 1 && (Store.sak(fraIder[0]) || {}).kundeId === til.kundeId;
+        var hvaTekst = linjer.length === 1 ? (linjer[0].belop !== undefined ? kr(linjer[0].belop) : t(linjer[0].timer)) : linjer.length + " føringer";
+        h.lukk();
+        if (vedFerdig) vedFerdig();
+        toast("Flyttet " + hvaTekst + " fra " + (samme ? "sak " + (Store.sak(fraIder[0]) || {}).saksnr : fraNavn) + " til " + kundeNavn(til.kundeId) + " – " + til.saksnr + ".", "ok", {
+          varighet: 15000,
+          handling: { tekst: "Angre", fn: async function () {
+            try { await Store.angreFlytting(bilde); toast("Flyttingen er angret.", "ok"); }
+            catch (e) { toast(feilTekst(e), "feil"); }
+          } }
+        });
+      } catch (e) {
+        ok.disabled = false;
+        toast(feilTekst(e), "feil");
+        h.lukk();
+      }
+    });
+
+    h = aapneDialog({
+      tittel: "Flytt til annen sak", klasse: "dialog-flytt",
+      innhold: el("div", { class: "flytt" }, hva, velger, info),
+      fot: [avbryt, ok]
+    });
+    velger.input.focus();
   }
 
   // =====================================================================
@@ -673,12 +813,62 @@
     if (!k && klokkeIntervall) { clearInterval(klokkeIntervall); klokkeIntervall = null; }
   }
 
+  /** Stoppeklokken i egen dialog. Stopp åpner «Før timer» med sak og tid fylt inn. */
+  function klokkeDialog() {
+    var h;
+    var velger = sakVelger({ etikett: "Sak for stoppeklokken", verdi: "" });
+    var visTid = el("p", { class: "klokke-tid", "aria-live": "off" }, "00:00:00");
+    var knapp = el("button", { type: "button", class: "knapp" });
+    var forkast = el("button", { type: "button", class: "knapp tekst", hidden: true }, "Forkast");
+    var klokkeSak = el("p", { class: "klokke-sak" });
+    function tegn(k) {
+      if (k) {
+        visTid.textContent = klokkeTekst(Date.now() - k.start);
+        knapp.textContent = "Stopp og før";
+        velger.hidden = true; forkast.hidden = false;
+        var s = Store.sak(k.sakId);
+        klokkeSak.textContent = s ? kundeNavn(s.kundeId) + " – " + s.saksnr + " " + s.navn : "";
+        klokkeSak.hidden = false;
+      } else {
+        visTid.textContent = "00:00:00";
+        knapp.textContent = "Start";
+        velger.hidden = false; forkast.hidden = true; klokkeSak.hidden = true;
+      }
+    }
+    knapp.addEventListener("click", function () {
+      var k = hentKlokke();
+      if (!k) {
+        var sid = velger.verdi();
+        if (!sid) { velger.settFeil("Velg sak før du starter."); velger.input.focus(); return; }
+        settKlokke({ sakId: sid, start: Date.now() });
+        h.lukk();
+        toast("Stoppeklokken er startet. Trykk på klokken øverst for å stoppe.", "info");
+      } else {
+        var timer = Math.max(0.25, Math.ceil((Date.now() - k.start) / (15 * 60 * 1000)) / 4);
+        settKlokke(null);
+        h.lukk();
+        hurtigforing({ sakId: k.sakId, timer: timer });
+      }
+    });
+    forkast.addEventListener("click", async function () {
+      if (await bekreft({ tittel: "Forkaste stoppeklokken?", tekst: "Tiden som er målt blir ikke ført.", ok: "Forkast", farlig: true })) { settKlokke(null); h.lukk(); }
+    });
+    klokkeLyttere.push(tegn);
+    h = aapneDialog({
+      tittel: "Stoppeklokke", klasse: "smal",
+      innhold: el("div", { class: "klokke" }, velger, klokkeSak, visTid, el("div", { class: "knapperad" }, knapp, forkast),
+        el("p", { class: "felt-hint" }, "Tiden rundes opp til nærmeste kvarter når du stopper.")),
+      vedLukk: function () { klokkeLyttere = klokkeLyttere.filter(function (f) { return f !== tegn; }); }
+    });
+    tegn(hentKlokke());
+  }
+
   // =====================================================================
   // Applikasjonsskall
   // =====================================================================
   var SEKSJONER = [
     { id: "oversikt", tittel: "Oversikt", ikon: "oversikt" },
-    { id: "timer", tittel: "Før timer", kort: "Timer", ikon: "timer" },
+    { id: "timer", tittel: "Førte timer", kort: "Førte", ikon: "timer" },
     { id: "saker", tittel: "Saker og kunder", kort: "Saker", ikon: "saker" },
     { id: "oppdrag", tittel: "Ny oppdragsbekreftelse", kort: "Oppdrag", ikon: "oppdrag" },
     { id: "faktura", tittel: "Fakturering", ikon: "faktura" },
@@ -756,7 +946,7 @@
     // Toppfelt
     tittelEl = el("h1", { class: "topp-tittel" });
     varselOmr = el("div", { class: "topp-varsler" });
-    klokkeChip = el("button", { type: "button", class: "chip chip-klokke chip-knapp", hidden: true, onclick: function () { gaaTil("timer"); } });
+    klokkeChip = el("button", { type: "button", class: "chip chip-klokke chip-knapp", hidden: true, onclick: function () { klokkeDialog(); } });
     var topp = el("header", { class: "topp" },
       el("img", { class: "topp-symbol", src: "/assets/symbol-negativ.svg", alt: "", width: "116", height: "116" }),
       tittelEl,
@@ -787,7 +977,7 @@
       var s = Store.sak(k.sakId);
       klokkeChip.hidden = false;
       erstatt(klokkeChip, ikon("klokke"), klokkeTekst(Date.now() - k.start), s ? " · " + s.saksnr : "");
-      klokkeChip.setAttribute("aria-label", "Stoppeklokke går: " + klokkeTekst(Date.now() - k.start) + (s ? " på sak " + s.saksnr : "") + ". Gå til Før timer.");
+      klokkeChip.setAttribute("aria-label", "Stoppeklokke går: " + klokkeTekst(Date.now() - k.start) + (s ? " på sak " + s.saksnr : "") + ". Trykk for å stoppe.");
     }];
     oppdaterKlokkeVisning();
   }
@@ -948,7 +1138,7 @@
 
       // Siste føringer
       var siste = Store.data().timer.slice().sort(function (a, b) { return (b.dato + b.opprettet).localeCompare(a.dato + a.opprettet); }).slice(0, 6);
-      var sisteListe = siste.length ? el("ul", { class: "linjer" }, siste.map(linjeRad)) : tomTilstand("Ingen føringer ennå.", "Før timer", function () { hurtigforing(); });
+      var sisteListe = siste.length ? el("ul", { class: "linjer" }, siste.map(function (l) { return linjeRad(l, { visDato: true }); })) : tomTilstand("Ingen føringer ennå.", "Før timer", function () { hurtigforing(); });
 
       erstatt(node,
         hero,
@@ -972,95 +1162,98 @@
       knappTekst ? el("button", { type: "button", class: "knapp sekundaer", onclick: handling }, knappTekst) : null);
   }
 
-  /** En rad for en time- eller utleggslinje. Klikk for å redigere (hvis ikke låst). */
-  function linjeRad(l) {
+  /**
+   * En rad for en time- eller utleggslinje. Trykk for å endre (hvis ikke låst).
+   * valg: { visDato, flytt (vis «Flytt»-knapp), velg: { valgte, vedEndring } (avkrysning), ny (marker raden) }
+   */
+  function linjeRad(l, valg) {
+    valg = valg || {};
     var erUtlegg = l.belop !== undefined;
     var s = Store.sak(l.sakId);
     var last = Store.erLast(l);
+    var velg = valg.velg && !last ? valg.velg : null;
     var innhold = [
       el("span", { class: "linje-hoved" },
         el("span", { class: "linje-klient" }, s ? kundeNavn(s.kundeId) : "(ukjent sak)"),
-        el("span", { class: "linje-sak" }, s ? s.saksnr : "", el("span", { class: "linje-saknavn" }, s ? " " + s.navn : "")),
+        el("span", { class: "linje-sak" }, valg.visDato ? el("span", { class: "linje-dato" }, dato(l.dato) + " · ") : null, s ? s.saksnr : "", el("span", { class: "linje-saknavn" }, s ? " " + s.navn : "")),
         el("span", { class: "linje-beskr" }, (erUtlegg ? "Utlegg: " : "") + (l.beskrivelse || "Uten beskrivelse"))),
       el("span", { class: "linje-meta" },
         el("span", { class: "linje-tall" }, erUtlegg ? kr(l.belop) : t(l.timer)),
-        el("span", { class: "linje-status" }, last ? ikon("las", "ikon-liten") : null, statusChip(l)))
+        el("span", { class: "linje-status" }, last ? ikon("las", "ikon-liten") : null, statusChip(l)),
+        !last && !velg ? el("span", { class: "linje-endre", "aria-hidden": "true" }, "Endre") : null)
     ];
-    if (last) return el("li", { class: "linje er-last", title: "Sendt til regnskap – låst" }, innhold);
-    return el("li", { class: "linje" }, el("button", { type: "button", class: "linje-knapp", onclick: function () { redigerLinje(l); },
-      "aria-label": "Rediger " + (erUtlegg ? "utlegg " + kr(l.belop) : "føring " + t(l.timer)) + ", " + (s ? kundeNavn(s.kundeId) + ", " + s.saksnr : "") + ", " + dato(l.dato) }, innhold));
+    var hva = (erUtlegg ? "utlegg " + kr(l.belop) : "føring " + t(l.timer)) + ", " + (s ? kundeNavn(s.kundeId) + ", " + s.saksnr : "") + ", " + dato(l.dato);
+    var klasse = "linje" + (valg.ny ? " er-ny" : "");
+    if (last) return el("li", { class: klasse + " er-last", title: "Sendt til regnskap – låst. Kan ikke endres eller flyttes." }, innhold);
+    if (velg) {
+      var boks = el("input", { type: "checkbox", class: "linje-boks", checked: !!velg.valgte[l.id], "aria-label": "Velg " + hva });
+      boks.addEventListener("change", function () { if (boks.checked) velg.valgte[l.id] = true; else delete velg.valgte[l.id]; velg.vedEndring(); });
+      return el("li", { class: klasse }, el("label", { class: "linje-knapp linje-velg" }, boks, innhold));
+    }
+    return el("li", { class: klasse },
+      el("button", { type: "button", class: "linje-knapp", onclick: function () { redigerLinje(l); }, "aria-label": "Endre " + hva }, innhold),
+      valg.flytt ? el("button", { type: "button", class: "knapp sekundaer liten linje-flytt", onclick: function () { flyttDialog([l]); }, "aria-label": "Flytt " + hva + " til annen sak" }, "Flytt") : null);
   }
 
   // =====================================================================
-  // Seksjon: Før timer
+  // Seksjon: Førte timer (liste over det som er ført – føring skjer i dialogen «Før timer»)
   // =====================================================================
-  var timerFilter = { status: "ufakturert", sok: "" };
+  var timerFilter = { status: "ufakturert", sok: "", gruppering: "dato" };
 
   function visTimer() {
     var node = el("div", { class: "seksjon timer" });
     var listeOmr = el("div", { class: "foringsliste" });
+    var sistOmr = el("div", { class: "sist-fort", hidden: true });
+    var velgModus = false, valgte = {};
 
-    var skjema = foringsskjema({ vedLagret: function (res, type) {
-      toast(type === "utlegg" ? "Utlegget er lagret." : "Føringen er lagret: " + t(res.timer) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".", "ok");
-      skjema.fokuser();
-    } });
-
-    // Stoppeklokke
-    var klokkeVelger = sakVelger({ etikett: "Sak for stoppeklokken", verdi: sistBrukteSak || "" });
-    var visTid = el("p", { class: "klokke-tid", "aria-live": "off" }, "00:00:00");
-    var klokkeKnapp = el("button", { type: "button", class: "knapp" });
-    var forkast = el("button", { type: "button", class: "knapp tekst", hidden: true }, "Forkast");
-    var klokkeSak = el("p", { class: "klokke-sak" });
-    function tegnKlokke(k) {
-      if (k) {
-        visTid.textContent = klokkeTekst(Date.now() - k.start);
-        klokkeKnapp.textContent = "Stopp og før";
-        klokkeVelger.hidden = true;
-        forkast.hidden = false;
-        var s = Store.sak(k.sakId);
-        klokkeSak.textContent = s ? s.saksnr + " · " + s.navn : "";
-        klokkeSak.hidden = false;
-      } else {
-        visTid.textContent = "00:00:00";
-        klokkeKnapp.textContent = "Start";
-        klokkeVelger.hidden = false;
-        forkast.hidden = true;
-        klokkeSak.hidden = true;
-      }
+    function segment(navn, valgListe, verdi, vedEndring) {
+      var id = uid("seg");
+      var n = el("div", { class: "segment liten", role: "radiogroup", "aria-label": navn },
+        valgListe.map(function (v) {
+          return [el("input", { type: "radio", name: id, id: id + v[0], value: v[0], checked: verdi === v[0] }), el("label", { for: id + v[0] }, v[1])];
+        }));
+      n.addEventListener("change", function (e) { vedEndring(e.target.value); });
+      return n;
     }
-    klokkeKnapp.addEventListener("click", function () {
-      var k = hentKlokke();
-      if (!k) {
-        var sid = klokkeVelger.verdi();
-        if (!sid) { klokkeVelger.settFeil("Velg sak før du starter."); klokkeVelger.input.focus(); return; }
-        settKlokke({ sakId: sid, start: Date.now() });
-        toast("Stoppeklokken er startet.", "info");
-      } else {
-        var timer = Math.max(0.25, Math.ceil((Date.now() - k.start) / (15 * 60 * 1000)) / 4);
-        settKlokke(null);
-        skjema.sett({ sakId: k.sakId, timer: timer });
-        skjema.beskrFelt.input.focus();
-        toast("Tiden er fylt inn: " + t(timer) + " (rundet opp til nærmeste kvarter). Skriv beskrivelse og lagre.", "info");
-      }
-    });
-    forkast.addEventListener("click", async function () {
-      if (await bekreft({ tittel: "Forkaste stoppeklokken?", tekst: "Tiden som er målt blir ikke ført.", ok: "Forkast", farlig: true })) settKlokke(null);
-    });
-    var klokkeLytter = tegnKlokke;
-    klokkeLyttere.push(klokkeLytter);
-
-    var klokkePanel = panel("Stoppeklokke", el("div", { class: "klokke" }, klokkeVelger, klokkeSak, visTid, el("div", { class: "knapperad" }, klokkeKnapp, forkast),
-      el("p", { class: "felt-hint" }, "Tiden rundes opp til nærmeste kvarter når du stopper.")), { klasse: "panel-klokke" });
-
-    // Filter
-    var fId = uid("filt");
-    var statusFilter = el("div", { class: "segment liten", role: "radiogroup", "aria-label": "Vis føringer" },
-      [["ufakturert", "Ufakturerte"], ["sendt", "Sendte"], ["alle", "Alle"]].map(function (v) {
-        return [el("input", { type: "radio", name: fId, id: fId + v[0], value: v[0], checked: timerFilter.status === v[0] }), el("label", { for: fId + v[0] }, v[1])];
-      }));
-    statusFilter.addEventListener("change", function (e) { timerFilter.status = e.target.value; tegnListe(); });
-    var sokF = felt({ etikett: "Søk i føringer", type: "search", verdi: timerFilter.sok, placeholder: "Sak, klient eller beskrivelse", klasse: "felt-sok" });
+    var statusFilter = segment("Vis føringer", [["ufakturert", "Ikke sendt"], ["sendt", "Sendt (låst)"], ["alle", "Alle"]], timerFilter.status, function (v) { timerFilter.status = v; tegnListe(); });
+    var gruppeFilter = segment("Vis per", [["dato", "Dato"], ["klient", "Klient"]], timerFilter.gruppering, function (v) { timerFilter.gruppering = v; tegnListe(); });
+    var sokF = felt({ etikett: "Søk på klient, sak eller tekst", type: "search", verdi: timerFilter.sok, placeholder: "F.eks. klientnavn eller saksnr.", klasse: "felt-sok" });
     sokF.input.addEventListener("input", function () { timerFilter.sok = sokF.input.value; tegnListe(); });
+
+    var velgKnapp = el("button", { type: "button", class: "knapp sekundaer liten", onclick: function () { settVelgModus(!velgModus); } }, "Velg flere");
+    var velgAntall = el("strong", null, "");
+    var flyttValgte = el("button", { type: "button", class: "knapp", onclick: function () {
+      var d = Store.data();
+      var linjer = d.timer.concat(d.utlegg).filter(function (l) { return valgte[l.id]; });
+      flyttDialog(linjer, function () { settVelgModus(false); });
+    } }, "Flytt valgte");
+    var velgLinje = el("div", { class: "velg-linje", hidden: true, role: "region", "aria-label": "Valgte føringer" }, velgAntall,
+      el("div", { class: "knapperad" }, flyttValgte, el("button", { type: "button", class: "knapp sekundaer", onclick: function () { settVelgModus(false); } }, "Avbryt")));
+    function tegnVelgLinje() {
+      var n = Object.keys(valgte).length;
+      velgAntall.textContent = n ? n + " valgt" : "Kryss av føringene som skal flyttes";
+      flyttValgte.disabled = !n;
+    }
+    function settVelgModus(paa) {
+      velgModus = paa; valgte = {};
+      velgLinje.hidden = !paa;
+      velgKnapp.textContent = paa ? "Avslutt valg" : "Velg flere";
+      tegnVelgLinje();
+      tegnListe();
+    }
+
+    function tegnSist() {
+      var d = Store.data();
+      var l = sistFort ? (sistFort.utlegg ? d.utlegg : d.timer).find(function (x) { return x.id === sistFort.id; }) : null;
+      if (!l) { sistOmr.hidden = true; tom(sistOmr); return; }
+      sistOmr.hidden = false;
+      erstatt(sistOmr, el("p", null, el("span", { class: "sist-etikett" }, "Sist ført: "), el("strong", null, linjeTekst(l)), " · " + dato(l.dato)),
+        Store.erLast(l) ? null : el("div", { class: "knapperad" },
+          el("button", { type: "button", class: "knapp sekundaer liten", onclick: function () { redigerLinje(l); } }, "Endre"),
+          el("button", { type: "button", class: "knapp sekundaer liten", onclick: function () { flyttDialog([l]); } }, "Flytt til annen sak")));
+    }
+
+    function belop(l) { return l.belop !== undefined ? Number(l.belop) || 0 : (l.fakturerbar === false ? 0 : Number(l.timer) * Number(l.sats) || 0); }
 
     function tegnListe() {
       var d = Store.data();
@@ -1071,44 +1264,78 @@
         if (timerFilter.status === "sendt" && !last) return false;
         if (q) {
           var s = Store.sak(l.sakId);
-          var hay = ((s ? s.saksnr + " " + s.navn + " " + kundeNavn(s.kundeId) : "") + " " + (l.beskrivelse || "")).toLowerCase();
+          var k = s ? Store.kunde(s.kundeId) : null;
+          var hay = ((s ? s.saksnr + " " + s.navn + " " + kundeNavn(s.kundeId) + " " + (k ? k.kundenr : "") : "") + " " + (l.beskrivelse || "")).toLowerCase();
           if (hay.indexOf(q) < 0) return false;
         }
         return true;
       }).sort(function (a, b) { return (b.dato + (b.opprettet || "")).localeCompare(a.dato + (a.opprettet || "")); });
 
+      // Valg som ikke lenger finnes i lista (flyttet, slettet, sendt) ryddes bort.
+      var finnes = {};
+      linjer.forEach(function (l) { if (!Store.erLast(l)) finnes[l.id] = true; });
+      Object.keys(valgte).forEach(function (id) { if (!finnes[id]) delete valgte[id]; });
+      tegnVelgLinje();
+      tegnSist();
+
       if (!linjer.length) {
-        erstatt(listeOmr, tomTilstand(q ? "Ingen føringer passer søket." : (timerFilter.status === "sendt" ? "Ingen sendte føringer ennå." : "Ingen ufakturerte føringer. Før den første over.")));
+        erstatt(listeOmr, q ? tomTilstand("Ingen føringer passer søket.") :
+          (timerFilter.status === "sendt" ? tomTilstand("Ingen sendte føringer ennå.") : tomTilstand("Ingen føringer som ikke er sendt.", "Før timer", function () { hurtigforing(); })));
         return;
       }
+      var perKlient = timerFilter.gruppering === "klient";
+      function rad(l) {
+        return linjeRad(l, { visDato: perKlient, flytt: !velgModus, velg: velgModus ? { valgte: valgte, vedEndring: tegnVelgLinje } : null, ny: !!(sistFort && sistFort.id === l.id) });
+      }
+      function sumTekst(ls) {
+        var sumT = ls.reduce(function (a, l) { return a + (l.timer ? Number(l.timer) : 0); }, 0);
+        var sumKr = ls.reduce(function (a, l) { return a + belop(l); }, 0);
+        return (sumT ? t(sumT) : "") + (perKlient && sumKr ? (sumT ? " · " : "") + krHel(sumKr) : "");
+      }
       var grupper = [];
-      linjer.forEach(function (l) {
-        var g = grupper[grupper.length - 1];
-        if (!g || g.dato !== l.dato) { g = { dato: l.dato, linjer: [] }; grupper.push(g); }
-        g.linjer.push(l);
-      });
-      erstatt(listeOmr, grupper.slice(0, 60).map(function (g) {
-        var sumT = g.linjer.reduce(function (s, l) { return s + (l.timer ? Number(l.timer) : 0); }, 0);
-        return el("section", { class: "dag" },
-          el("h3", { class: "dag-hode" }, el("span", null, datoLang(g.dato)), el("span", { class: "dag-sum" }, sumT ? t(sumT) : "")),
-          el("ul", { class: "linjer" }, g.linjer.map(linjeRad)));
+      if (perKlient) {
+        var kart = {};
+        linjer.forEach(function (l) {
+          var s = Store.sak(l.sakId);
+          var kid = s ? s.kundeId : "?";
+          if (!kart[kid]) { kart[kid] = { tittel: s ? kundeNavn(s.kundeId) : "(ukjent sak)", linjer: [] }; grupper.push(kart[kid]); }
+          kart[kid].linjer.push(l);
+        });
+        grupper.sort(function (a, b) { return a.tittel.localeCompare(b.tittel, "nb"); });
+        grupper.forEach(function (g) {
+          g.linjer.sort(function (a, b) {
+            var sa = Store.sak(a.sakId), sb = Store.sak(b.sakId);
+            var c = String(sa ? sa.saksnr : "").localeCompare(String(sb ? sb.saksnr : ""), "nb", { numeric: true });
+            return c || (b.dato + (b.opprettet || "")).localeCompare(a.dato + (a.opprettet || ""));
+          });
+        });
+      } else {
+        linjer.forEach(function (l) {
+          var g = grupper[grupper.length - 1];
+          if (!g || g.dato !== l.dato) { g = { dato: l.dato, tittel: datoLang(l.dato), linjer: [] }; grupper.push(g); }
+          g.linjer.push(l);
+        });
+        grupper = grupper.slice(0, 60);
+      }
+      erstatt(listeOmr, grupper.map(function (g) {
+        return el("section", { class: "dag" + (perKlient ? " dag-klient" : "") },
+          el("h3", { class: "dag-hode" }, el("span", null, g.tittel), el("span", { class: "dag-sum" }, sumTekst(g.linjer))),
+          el("ul", { class: "linjer" }, g.linjer.map(rad)));
       }));
     }
 
-    node.appendChild(el("div", { class: "timer-topp" },
-      panel("Ny føring", skjema, { klasse: "panel-foring" }),
-      klokkePanel));
+    node.appendChild(el("section", { class: "panel panel-forte-topp" },
+      el("div", { class: "forte-handlinger" },
+        el("button", { type: "button", class: "knapp messing", onclick: function () { hurtigforing(); } }, ikon("pluss"), "Før timer"),
+        el("button", { type: "button", class: "knapp sekundaer", onclick: function () { klokkeDialog(); } }, ikon("klokke"), "Stoppeklokke")),
+      el("p", { class: "forte-hjelp" }, "Her ser du det som er ført. Trykk på en linje for å endre den, eller på «Flytt» hvis den er ført på feil klient eller sak. Linjer som er sendt til regnskap er låst."),
+      sistOmr));
     node.appendChild(el("section", { class: "panel panel-liste" },
-      el("div", { class: "panel-hode" }, el("h2", null, "Føringer"), statusFilter),
-      sokF, listeOmr));
+      el("div", { class: "panel-hode" }, el("h2", null, "Føringer"), el("div", { class: "liste-valg" }, statusFilter, el("div", { class: "liste-valg-gruppe" }, el("span", { class: "liste-valg-etikett" }, "Vis per"), gruppeFilter), velgKnapp)),
+      sokF, velgLinje, listeOmr));
 
-    tegnKlokke(hentKlokke());
     tegnListe();
-    return {
-      node: node,
-      oppdater: function () { tegnListe(); },
-      fjern: function () { klokkeLyttere = klokkeLyttere.filter(function (f) { return f !== klokkeLytter; }); }
-    };
+    return { node: node, oppdater: function () { tegnListe(); } };
   }
 
   // =====================================================================
@@ -2203,6 +2430,7 @@
     var mottaker = i.mottakerNavn || "mottakeren";
     var steg = [
       ["Før timer og utlegg", "På PC eller mobil. Alt lagres i OneDrive under «Timeføring» – ikke i nettleseren. Kjøring føres i km og faktureres etter statens sats (med mva)."],
+      ["Rett opp feil under «Førte timer»", "Trykk på en linje for å endre den, eller «Flytt» for å legge den på riktig klient og sak. Det går bare før linjen er sendt til regnskap."],
       ["Løpende fil i OneDrive", "Timeføring › Til regnskap › Faktureringsgrunnlag.xlsx oppdateres automatisk med alle ufakturerte linjer."],
       ["Sendes automatisk til View", stor(rytmeTekst(i)) + " kl. 07:00 sender flyten i Microsoft 365 fila til " + mottaker + " hos View og flytter den til Timeføring › Sendt. Neste gang: " + sendeTidTekst(Store.nesteSending()) + "."],
       ["Linjene låses", "Linjene som var med i fila merkes «Sendt» og kan ikke endres. Nye føringer havner i neste periode."]

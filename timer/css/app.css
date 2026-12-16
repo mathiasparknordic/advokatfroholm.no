@@ -814,3 +814,56 @@ kbd { font: inherit; font-size: 11px; font-weight: 600; border: 1px solid curren
 .linje-klient { font-weight: 700; color: var(--gronn); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linje-sak { font-weight: 600; }
 @media (max-width: 640px) { .linje-klient, .linje-sak { white-space: normal; overflow: visible; } }
+
+/* ---------- Førte timer: liste, flytting og valg ---------- */
+.linje { display: flex; align-items: stretch; }
+.linje-knapp { flex: 1 1 auto; width: auto; min-width: 0; min-height: 56px; }
+.linje-knapp:focus-visible, .linje-flytt:focus-visible { outline: 2px solid var(--messing); outline-offset: -2px; }
+.linje-endre { font-size: 13px; font-weight: 600; color: var(--gronn); text-decoration: underline; text-underline-offset: 3px; }
+.linje-flytt { flex: none; align-self: center; min-height: 44px; margin: 0 6px 0 4px; }
+.linje-dato { font-weight: 600; color: var(--mork); }
+.linje-velg { cursor: pointer; justify-content: flex-start; }
+.linje-velg .linje-hoved { flex: 1 1 auto; }
+.linje-boks { flex: none; width: 22px; height: 22px; accent-color: var(--gronn); }
+.linje.er-ny { background: #F4EFE2; box-shadow: inset 4px 0 0 var(--messing); }
+.dag-klient .dag-hode { font-size: 15px; }
+.panel-forte-topp { display: grid; gap: 14px; }
+.forte-handlinger { display: flex; flex-wrap: wrap; gap: 10px; }
+.forte-hjelp { margin: 0; color: var(--demp); font-size: 14.5px; max-width: 760px; }
+.sist-fort { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; background: #F4EFE2; border-left: 4px solid var(--messing); padding: 12px 14px; }
+.sist-fort[hidden] { display: none; }
+.sist-fort p { margin: 0; }
+.sist-etikett { color: var(--demp); }
+.liste-valg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.liste-valg-etikett { font-size: 13px; color: var(--demp); margin-left: 6px; }
+.velg-linje { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; background: var(--gronn); color: var(--hvit); padding: 10px 14px; }
+.velg-linje[hidden] { display: none; }
+.velg-linje .knapp.sekundaer { background: transparent; color: var(--hvit); border-color: rgba(255,255,255,.6); }
+.velg-linje .knapp:not(.sekundaer) { background: var(--messing); border-color: var(--messing); color: var(--mork); }
+.foring-kvittering { margin: 0 0 14px; background: #E7F1EB; border-left: 4px solid #7FB59B; padding: 10px 12px; font-size: 14.5px; }
+.foring-hvor { margin: 0 0 14px; background: var(--lys); padding: 10px 12px; font-size: 14.5px; }
+.dialog.dialog-flytt { width: min(560px, calc(100vw - 32px)); }
+.flytt { display: grid; gap: 12px; }
+.flytt p { margin: 0; }
+.flytt-etikett { display: inline-block; min-width: 64px; color: var(--demp); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.flytt-fra { margin: -6px 0 0 64px; padding: 0; list-style: none; display: grid; gap: 2px; }
+.flytt-info { display: grid; gap: 8px; }
+.flytt-pris { background: #F4EFE2; border-left: 4px solid var(--messing); padding: 8px 12px; }
+.toast-handling { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+.toast-knapp { flex: none; background: transparent; color: var(--hvit); border: 1px solid rgba(255,255,255,.7); padding: 8px 14px; min-height: 40px; font-weight: 700; font-size: 14px; cursor: pointer; }
+.toast-knapp:hover { background: rgba(255,255,255,.12); }
+@media (max-width: 640px) {
+  .linje-flytt { margin-right: 0; }
+  .linje-velg { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; }
+  .linje-velg .linje-boks { grid-row: 1 / span 2; }
+  .linje-velg .linje-meta { grid-column: 2; }
+  .linje-endre { display: none; }
+  .liste-valg-etikett { margin-left: 0; }
+  .velg-linje { top: 4px; }
+}
+.flytt p:has(> .flytt-etikett) { position: relative; padding-left: 76px; }
+.flytt p > .flytt-etikett { position: absolute; left: 0; top: 3px; }
+.flytt .kombo-valgt { display: none; }
+/* Plass til saklista i korte dialoger, så den ikke må rulles i et lite felt. */
+.dialog-flytt .flytt, .dialog .klokke:has(.kombo:not([hidden])) { min-height: 440px; align-content: start; }
+.liste-valg-gruppe { display: inline-flex; align-items: center; gap: 8px; }

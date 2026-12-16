@@ -599,8 +599,63 @@
       kandidat.timer = rund2(kandidat.timer);
       kandidat.sats = Number(kandidat.sats);
       sjekkTime(kandidat);
+      var byttetSak = kandidat.sakId !== t.sakId;
       Object.assign(t, kandidat);
+      // Kjøring ført sammen med timen følger med til ny sak (hvis ikke sendt).
+      if (byttetSak) d.utlegg.forEach(function (u) { if (u.timeId === id && erUfakturert(u, d)) u.sakId = t.sakId; });
       return t;
+    });
+  }
+
+  /**
+   * Flytter føringer (timer og/eller utlegg) til en annen sak i én lagring.
+   * Timer som hadde gammel saks standardsats får ny saks sats; avvikende sats beholdes.
+   * Kjøring koblet til en time følger med. Returnerer et bilde som kan angres.
+   */
+  async function flyttLinjer(ider, tilSakId) {
+    await synk();
+    return endre(function (d) {
+      var til = d.saker.find(function (x) { return x.id === tilSakId; });
+      if (!til) throw Valideringsfeil("Saken finnes ikke lenger.");
+      var bilde = [];
+      function husk(samling, l) { bilde.push({ samling: samling, id: l.id, sakId: l.sakId, sats: l.sats }); }
+      var sett = {};
+      (ider || []).forEach(function (id) { sett[id] = true; });
+      d.timer.forEach(function (t) {
+        if (!sett[t.id] || t.sakId === tilSakId) return;
+        if (!erUfakturert(t, d)) throw Valideringsfeil("En av føringene er sendt til regnskap og kan ikke flyttes.");
+        var km = d.utlegg.filter(function (u) { return u.timeId === t.id; });
+        if (km.some(function (u) { return !erUfakturert(u, d); })) throw Valideringsfeil("Kjøringen som hører til føringen er sendt til regnskap. Føringen kan ikke flyttes.");
+        var fra = d.saker.find(function (x) { return x.id === t.sakId; });
+        husk("timer", t);
+        if (fra && Number(t.sats) === Number(fra.timepris)) t.sats = Number(til.timepris) || 0;
+        t.sakId = tilSakId; t.endret = naa();
+        km.forEach(function (u) { if (!sett[u.id] && u.sakId !== tilSakId) { husk("utlegg", u); u.sakId = tilSakId; } });
+      });
+      d.utlegg.forEach(function (u) {
+        if (!sett[u.id] || u.sakId === tilSakId) return;
+        if (!erUfakturert(u, d)) throw Valideringsfeil("Et av utleggene er sendt til regnskap og kan ikke flyttes.");
+        husk("utlegg", u);
+        u.sakId = tilSakId;
+      });
+      if (!bilde.length) throw Valideringsfeil("Ingen føringer å flytte.");
+      return bilde;
+    });
+  }
+
+  /** Angrer en flytting (bildet fra flyttLinjer). Linjer som er sendt i mellomtiden røres ikke. */
+  async function angreFlytting(bilde) {
+    await synk();
+    return endre(function (d) {
+      var n = 0;
+      (bilde || []).forEach(function (b) {
+        var l = d[b.samling].find(function (x) { return x.id === b.id; });
+        if (!l || !erUfakturert(l, d)) return;
+        l.sakId = b.sakId;
+        if (b.samling === "timer") { l.sats = b.sats; l.endret = naa(); }
+        n++;
+      });
+      return n;
     });
   }
 
@@ -1071,6 +1126,8 @@
     leggTilTime: leggTilTime,
     endreTime: endreTime,
     slettTime: slettTime,
+    flyttLinjer: flyttLinjer,
+    angreFlytting: angreFlytting,
     leggTilUtlegg: leggTilUtlegg,
     endreUtlegg: endreUtlegg,
     slettUtlegg: slettUtlegg,
