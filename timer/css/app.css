@@ -809,3 +809,8 @@ kbd { font: inherit; font-size: 11px; font-weight: 600; border: 1px solid curren
 .kombo-uten-sak { border-top: 1px solid var(--linje); }
 .kombo-uten-sak .kombo-nr { color: var(--demp); }
 .kombo-uten-sak small { color: var(--messing-tekst); }
+
+/* Føringsrad: klienten øverst, så det er tydelig hvem linja er ført på */
+.linje-klient { font-weight: 700; color: var(--gronn); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linje-sak { font-weight: 600; }
+@media (max-width: 640px) { .linje-klient, .linje-sak { white-space: normal; overflow: visible; } }

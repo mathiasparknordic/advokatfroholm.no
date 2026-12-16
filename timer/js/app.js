@@ -137,7 +137,7 @@
 
   var FIRMA = { navn: "Advokat Geir Frøholm AS", orgnr: "929 196 325" };
   // VERSJON vises i menyen og må økes sammen med ?v= i index.html ved hver publisering, så nettleseren henter nye filer.
-  var VERSJON = "2026-12-16.2";
+  var VERSJON = "2026-12-16.3";
   var OPPHAV = "© 2026 Mathias Frøholm · Alle rettigheter forbeholdt";
   function prisGrenser() {
     var O = window.Oppdrag || {};
@@ -979,6 +979,7 @@
     var last = Store.erLast(l);
     var innhold = [
       el("span", { class: "linje-hoved" },
+        el("span", { class: "linje-klient" }, s ? kundeNavn(s.kundeId) : "(ukjent sak)"),
         el("span", { class: "linje-sak" }, s ? s.saksnr : "", el("span", { class: "linje-saknavn" }, s ? " " + s.navn : "")),
         el("span", { class: "linje-beskr" }, (erUtlegg ? "Utlegg: " : "") + (l.beskrivelse || "Uten beskrivelse"))),
       el("span", { class: "linje-meta" },
@@ -987,7 +988,7 @@
     ];
     if (last) return el("li", { class: "linje er-last", title: "Sendt til regnskap – låst" }, innhold);
     return el("li", { class: "linje" }, el("button", { type: "button", class: "linje-knapp", onclick: function () { redigerLinje(l); },
-      "aria-label": "Rediger " + (erUtlegg ? "utlegg " + kr(l.belop) : "føring " + t(l.timer)) + ", " + (s ? s.saksnr : "") + ", " + dato(l.dato) }, innhold));
+      "aria-label": "Rediger " + (erUtlegg ? "utlegg " + kr(l.belop) : "føring " + t(l.timer)) + ", " + (s ? kundeNavn(s.kundeId) + ", " + s.saksnr : "") + ", " + dato(l.dato) }, innhold));
   }
 
   // =====================================================================
