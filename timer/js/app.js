@@ -289,38 +289,70 @@
     });
     var liste = el("ul", { id: listeId, role: "listbox", class: "kombo-liste", hidden: true });
     var feilEl = el("p", { class: "felt-feil", "aria-live": "polite" });
+    // Viser klienten for valgt sak i klartekst, så det er tydelig hvem det føres på.
+    var valgtEl = el("p", { class: "kombo-valgt", "aria-live": "polite" });
     var wrap = el("div", { class: "felt kombo" + (o.klasse ? " " + o.klasse : "") },
-      el("label", { for: id }, o.etikett || "Sak"), el("div", { class: "kombo-boks" }, ikon("sok", "kombo-ikon"), input, liste), feilEl);
+      el("label", { for: id }, o.etikett || "Sak"), el("div", { class: "kombo-boks" }, ikon("sok", "kombo-ikon"), input, liste), valgtEl, feilEl);
 
     function kandidater() {
       return Store.data().saker.filter(function (s) { return s.status !== "avsluttet" || s.id === valgt; })
         .sort(function (a, b) { return String(b.opprettet).localeCompare(String(a.opprettet)); });
     }
     function tekstFor(s) { return s.saksnr + " · " + kundeNavn(s.kundeId) + " – " + s.navn; }
+    function visKlient() {
+      var s = Store.sak(valgt);
+      tom(valgtEl);
+      if (s) leggTil(valgtEl, ["Føres på klient: ", el("strong", null, kundeNavn(s.kundeId))]);
+      valgtEl.hidden = !s;
+    }
     function visValgt() {
       var s = Store.sak(valgt);
       input.value = s ? tekstFor(s) : "";
+      visKlient();
     }
     function apne() {
       var q = input.value.trim().toLowerCase();
       var s = Store.sak(valgt);
       if (s && input.value === tekstFor(s)) q = "";
+      function kundenr(kid) { var k = Store.kunde(kid); return k ? String(k.kundenr) : ""; }
       treff = kandidater().filter(function (x) {
         if (!q) return true;
-        return (x.saksnr + " " + x.navn + " " + kundeNavn(x.kundeId)).toLowerCase().indexOf(q) >= 0;
-      }).slice(0, 8);
+        return (x.saksnr + " " + x.navn + " " + kundeNavn(x.kundeId) + " " + kundenr(x.kundeId)).toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 60);
+      // Klienter uten aktiv sak kan ikke føres på før de har en sak. Vis dem likevel, med snarvei til å opprette saken.
+      var harSak = {};
+      Store.data().saker.forEach(function (x) { if (x.status !== "avsluttet") harSak[x.kundeId] = true; });
+      var utenSak = Store.data().kunder.filter(function (k) {
+        if (harSak[k.id]) return false;
+        return !q || (k.navn + " " + k.kundenr + " " + (k.orgnr || "")).toLowerCase().indexOf(q) >= 0;
+      }).sort(function (a, b) { return String(a.navn).localeCompare(String(b.navn), "nb"); });
       tom(liste);
-      if (!treff.length) {
-        liste.appendChild(el("li", { class: "kombo-tom", role: "presentation" }, q ? "Ingen saker passer søket." : "Ingen aktive saker ennå."));
+      if (!treff.length && !utenSak.length) {
+        liste.appendChild(el("li", { class: "kombo-tom", role: "presentation" }, q ? "Ingen saker eller klienter passer søket." : "Ingen aktive saker ennå."));
       }
       treff.forEach(function (x, i) {
         var li = el("li", { role: "option", id: listeId + "-" + i, "aria-selected": x.id === valgt ? "true" : "false", class: "kombo-valg" },
           el("span", { class: "kombo-nr" }, x.saksnr),
-          el("span", { class: "kombo-tekst" }, el("strong", null, x.navn), el("small", null, kundeNavn(x.kundeId) + " · " + krHel(x.timepris) + "/t")));
+          el("span", { class: "kombo-tekst" }, el("strong", null, x.navn), el("small", null, kundeNavn(x.kundeId) + " (kundenr. " + kundenr(x.kundeId) + ") · " + krHel(x.timepris) + "/t")));
         li.addEventListener("mousedown", function (e) { e.preventDefault(); velg(x.id); });
+        li.addEventListener("click", function () { velg(x.id); });
+        liste.appendChild(li);
+      });
+      utenSak.forEach(function (k) {
+        var li = el("li", { role: "presentation", class: "kombo-valg kombo-uten-sak" },
+          el("span", { class: "kombo-nr" }, String(k.kundenr)),
+          el("span", { class: "kombo-tekst" }, el("strong", null, k.navn), el("small", null, "Ingen sak ennå. Trykk for å opprette sak på klienten.")));
+        function ny(e) {
+          if (e) e.preventDefault();
+          lukk();
+          sakDialog(null, k.id, function (sak) { velg(sak.id); });
+        }
+        li.addEventListener("mousedown", ny);
         liste.appendChild(li);
       });
       aktivIndeks = treff.findIndex(function (x) { return x.id === valgt; });
+      // Mens man søker er øverste treff markert, så Enter velger det man ser øverst.
+      if (aktivIndeks < 0 && q && treff.length) aktivIndeks = 0;
       markerAktiv();
       liste.hidden = false;
       input.setAttribute("aria-expanded", "true");
@@ -344,15 +376,33 @@
       if (o.vedEndring) o.vedEndring(sid);
     }
     input.addEventListener("focus", function () { input.select(); apne(); });
-    input.addEventListener("input", function () { apne(); });
-    input.addEventListener("blur", function () { setTimeout(function () { lukk(); visValgt(); }, 120); });
+    // Skriver man noe nytt i feltet, gjelder ikke den gamle saken lenger. Den skal aldri komme stille tilbake.
+    input.addEventListener("input", function () {
+      var s = Store.sak(valgt);
+      if (s && input.value !== tekstFor(s)) { valgt = ""; visKlient(); if (o.vedEndring) o.vedEndring(""); }
+      wrap.settFeil("");
+      apne();
+    });
+    input.addEventListener("blur", function () {
+      setTimeout(function () {
+        lukk();
+        if (valgt) { visValgt(); return; }
+        if (!input.value.trim()) return;
+        if (treff.length === 1) velg(treff[0].id);          // entydig søk: velg treffet
+        else wrap.settFeil(treff.length ? "Velg en sak fra lista." : "Ingen saker passer søket. Klienten må ha en sak før du kan føre timer.");
+      }, 120);
+    });
     input.addEventListener("keydown", function (e) {
       if (e.key === "ArrowDown") { e.preventDefault(); if (liste.hidden) apne(); aktivIndeks = Math.min(treff.length - 1, aktivIndeks + 1); markerAktiv(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); aktivIndeks = Math.max(0, aktivIndeks - 1); markerAktiv(); }
       else if (e.key === "Enter") {
-        if (!liste.hidden && treff[aktivIndeks]) { e.preventDefault(); velg(treff[aktivIndeks].id); }
-        else if (!liste.hidden && treff.length === 1) { e.preventDefault(); velg(treff[0].id); }
-      } else if (e.key === "Escape") { if (!liste.hidden) { e.stopPropagation(); e.preventDefault(); lukk(); visValgt(); } }
+        // Enter i saksfeltet skal velge sak, aldri sende skjemaet med en sak man ikke har valgt.
+        if (!liste.hidden) {
+          e.preventDefault();
+          if (treff[aktivIndeks]) velg(treff[aktivIndeks].id);
+          else if (treff.length === 1) velg(treff[0].id);
+        } else if (!valgt) { e.preventDefault(); apne(); }
+      } else if (e.key === "Escape") { if (!liste.hidden) { e.stopPropagation(); e.preventDefault(); lukk(); if (valgt) visValgt(); } }
     });
     visValgt();
     wrap.input = input;
@@ -573,7 +623,7 @@
     var skjema = foringsskjema(Object.assign({}, forhånd || {}, {
       vedLagret: function (res, type) {
         h.lukk();
-        toast(type === "utlegg" ? "Utlegget er lagret." : "Føringen er lagret: " + t(res.timer) + " på " + (Store.sak(res.sakId) || {}).saksnr + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".", "ok");
+        toast(type === "utlegg" ? "Utlegget er lagret." : "Føringen er lagret: " + t(res.timer) + " på " + (Store.sak(res.sakId) || {}).saksnr + " – " + kundeNavn((Store.sak(res.sakId) || {}).kundeId) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".", "ok");
       }
     }));
     h = aapneDialog({ tittel: "Før timer", innhold: skjema, klasse: "dialog-foring" });
@@ -1380,7 +1430,7 @@
   }
 
   // ---------- Sak-dialog ----------
-  function sakDialog(s, kundeId) {
+  function sakDialog(s, kundeId, vedOpprettet) {
     var ny = !s;
     var kunder = Store.data().kunder.slice().sort(function (a, b) { return String(a.navn).localeCompare(String(b.navn), "nb"); });
     if (!kunder.length) { toast("Opprett en kunde først.", "info"); kundeDialog(null); return; }
@@ -1435,8 +1485,10 @@
       v.timepris = pris;
       lagre.disabled = true;
       try {
-        if (ny) { v.kilde = "manuell"; await Store.opprettSak(v); } else await Store.endreSak(s.id, v);
+        var opprettet = null;
+        if (ny) { v.kilde = "manuell"; opprettet = await Store.opprettSak(v); } else await Store.endreSak(s.id, v);
         h.lukk();
+        if (opprettet && vedOpprettet) vedOpprettet(opprettet);
         toast(ny ? "Sak " + v.saksnr + " er opprettet." : "Saken er lagret.", "ok");
       } catch (err) { toast(feilTekst(err), "feil"); }
       finally { lagre.disabled = false; }
