@@ -136,6 +136,8 @@
   function erDemo() { return Store.modus() === "demo"; }
 
   var FIRMA = { navn: "Advokat Geir Frøholm AS", orgnr: "929 196 325" };
+  // VERSJON vises i menyen og må økes sammen med ?v= i index.html ved hver publisering, så nettleseren henter nye filer.
+  var VERSJON = "2026-12-16.2";
   var OPPHAV = "© 2026 Mathias Frøholm · Alle rettigheter forbeholdt";
   function prisGrenser() {
     var O = window.Oppdrag || {};
@@ -749,7 +751,7 @@
       el("div", { class: "sidenav-bunn" },
         el("p", { class: "sidenav-konto" }, el("small", null, modus === "demo" ? "Demo-modus" : "Innlogget som"), el("span", null, konto ? konto.username : "")),
         el("button", { type: "button", class: "nav-knapp", onclick: function () { avslutt(null); } }, ikon("ut"), el("span", null, modus === "demo" ? "Avslutt demo" : "Logg ut")),
-        el("p", { class: "opphav opphav-sidenav" }, OPPHAV)));
+        el("p", { class: "opphav opphav-sidenav" }, OPPHAV, el("br"), "Versjon " + VERSJON)));
 
     // Toppfelt
     tittelEl = el("h1", { class: "topp-tittel" });
@@ -800,7 +802,7 @@
       tittel: "Mer", klasse: "dialog-ark",
       innhold: el("div", { class: "mer-liste" }, valg("oppdrag"), valg("faktura"), valg("rapport"), valg("innst"),
         el("button", { type: "button", class: "mer-valg", onclick: function () { h.lukk(); avslutt(null); } }, ikon("ut"), erDemo() ? "Avslutt demo" : "Logg ut"),
-        el("p", { class: "opphav opphav-mer" }, OPPHAV))
+        el("p", { class: "opphav opphav-mer" }, OPPHAV, el("br"), "Versjon " + VERSJON))
     });
   }
 
