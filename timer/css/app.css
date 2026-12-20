@@ -886,3 +886,40 @@ kbd { font: inherit; font-size: 11px; font-weight: 600; border: 1px solid curren
 .linje-kvitt { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--demp); }
 .linje-kvitt.mangler { color: #8A4B08; font-weight: 600; }
 @media (max-width: 640px) { .kvitt-knapp { justify-self: stretch; justify-content: center; } }
+
+/* Utlegg synlig + skanning av kvittering (2026-12-20.2) */
+.knapp.sidenav-utlegg { margin: -8px 20px 18px; justify-content: flex-start; background: transparent; color: var(--hvit); border-color: rgba(255,255,255,.4); }
+.knapp.sidenav-utlegg:hover { background: rgba(255,255,255,.08); }
+.sidenav-utlegg kbd { color: rgba(255,255,255,.7); margin-left: auto; }
+.topp-utlegg { white-space: nowrap; }
+.forside-handlinger { display: none; }
+.utlegg-sum { margin: 0 0 8px; color: var(--demp); font-size: 14px; }
+.utlegg-sum strong { color: var(--grafitt); font-size: 16px; }
+.kvitt-knapper { display: flex; flex-wrap: wrap; gap: 10px; }
+.kvitt-tolk { margin: 0; padding: 8px 12px; font-size: 13.5px; background: var(--lys); border-left: 3px solid var(--kant); }
+.kvitt-tolk[hidden] { display: none; }
+.kvitt-tolk.ok { background: var(--gronn-bg); border-left-color: var(--gronn); }
+.kvitt-tolk.info { background: var(--varsel-bg); border-left-color: var(--varsel-kant); }
+.dialog-skann { width: min(760px, calc(100vw - 24px)); }
+.skann-hint { margin: 0 0 10px; font-size: 14px; }
+.skann-flate { background: #2b2b2b; display: grid; place-items: center; padding: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.skann-svg { display: block; max-width: 100%; max-height: 62vh; width: auto; height: auto; touch-action: none; }
+.skann-skygge { fill: rgba(0,0,0,.45); pointer-events: none; }
+.skann-ramme { fill: none; stroke: var(--messing-lys); stroke-width: 0.6%; vector-effect: non-scaling-stroke; stroke-width: 3px; pointer-events: none; }
+.skann-hjorne { cursor: grab; outline: none; }
+.skann-hjorne.drar { cursor: grabbing; }
+.skann-treff { fill: transparent; }
+.skann-prikk { fill: var(--hvit); stroke: var(--messing); stroke-width: 4px; vector-effect: non-scaling-stroke; }
+.skann-hjorne:focus-visible .skann-prikk, .skann-hjorne.drar .skann-prikk { fill: var(--messing-lys); }
+@media (max-width: 960px) {
+  .forside-handlinger { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .forside-handlinger .knapp { justify-content: center; min-height: 52px; font-size: 16px; }
+  .knapp.topp-utlegg { min-height: 36px; padding: 6px 12px; font-size: 14px; background: transparent; color: var(--hvit); border-color: rgba(255,255,255,.55); }
+  .skann-svg { max-height: 58vh; }
+}
+@media (max-width: 640px) {
+  .kvitt-knapper { display: grid; grid-template-columns: 1fr 1fr; }
+  .kvitt-knapper .kvitt-knapp { justify-content: center; }
+}
+.felt label.kvitt-knapp { font-size: 14.5px; color: var(--hvit); }
+.felt label.kvitt-knapp.sekundaer { color: var(--gronn); }
