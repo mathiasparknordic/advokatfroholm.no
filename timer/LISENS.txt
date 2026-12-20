@@ -6,4 +6,5 @@ Kopiering, endring, distribusjon eller gjenbruk, helt eller delvis, er ikke
 tillatt uten skriftlig tillatelse fra Mathias Frøholm.
 
 Tredjepartsbiblioteker i timer/vendor/ har egne lisenser (MSAL: MIT,
-JSZip: MIT/GPLv3, ExcelJS: MIT) og omfattes ikke av denne merknaden.
+JSZip: MIT/GPLv3, ExcelJS: MIT, Tesseract.js og språkdata: Apache 2.0)
+og omfattes ikke av denne merknaden.
