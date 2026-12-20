@@ -24,6 +24,7 @@
   var GRUNNLAG_STI = GRUNNLAG_MAPPE + "/" + GRUNNLAG_NAVN;
   var SENDT_MAPPE = MAPPE + "/Sendt";
   var KOPI_MAPPE = MAPPE + "/Sikkerhetskopi";
+  var KVITT_MAPPE = MAPPE + "/Kvitteringer";
   var ANKER = "2026-10-26";
   var SENDETIME = 7;
   var XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -146,6 +147,9 @@
         return item.name;
       },
       sendEpost: function (m) { return G.sendEpost(m); },
+      skrivFil: function (sti, buffer, type) { return G.skriv(sti, buffer, { contentType: type || "application/octet-stream" }); },
+      lesFil: function (sti) { return G.lesFil(sti); },
+      slettFil: function (sti) { return G.slett(sti); },
       /** Daglig sikkerhetskopi av data slik den lå før første lagring i dag. Beholder siste 30. */
       sikkerhetskopi: async function (data) {
         var dag = idag();
@@ -175,6 +179,7 @@
   }
   function forsink(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+  var demoFiler = {};
   function DemoBackend() {
     var minne = {}; // reserve hvis localStorage ikke er tilgjengelig
     function les(k) { var v = lsLes(k); return v !== null ? v : (minne[k] || null); }
@@ -228,6 +233,10 @@
         return faktisk;
       },
       sendEpost: async function () { await forsink(600); return true; },
+      // Kvitteringer i demo ligger bare i minnet og forsvinner når siden lastes på nytt.
+      skrivFil: async function (sti, buffer) { demoFiler[sti] = buffer; return true; },
+      lesFil: async function (sti) { if (!demoFiler[sti]) { var e = new Error("Kvitteringen finnes ikke lenger (demo lagrer ikke bilder)."); e.status = 404; throw e; } return demoFiler[sti]; },
+      slettFil: async function (sti) { delete demoFiler[sti]; return true; },
       sikkerhetskopi: async function () { /* ikke i demo */ },
       nullstill: function () {
         ["data", "innst", "filer"].forEach(function (k) { delete minne[k]; try { localStorage.removeItem(DEMO + k); } catch (e) { /* */ } });
@@ -470,7 +479,59 @@
     if (!window.Faktura || typeof window.Faktura.lagXlsx !== "function") {
       throw new Error("Faktureringsmodulen er ikke lastet.");
     }
-    return await window.Faktura.lagXlsx(utsnitt(linjer || ufakturerte()), tilstand.innst);
+    var u = utsnitt(linjer || ufakturerte());
+    return await window.Faktura.lagXlsx(u, tilstand.innst, { bilder: await kvitteringsBilder(u.utlegg || []) });
+  }
+
+  // ---------------- Kvitteringer (bilder på utlegg) ----------------
+  var kvittCache = {};   // sti -> ArrayBuffer, bare i minnet i denne økten
+
+  /** Henter bildene for utleggene som skal i Excel-fila. Mangler et bilde, tas det ikke med (fila lages likevel). */
+  async function kvitteringsBilder(utlegg) {
+    var ut = {};
+    for (var i = 0; i < utlegg.length; i++) {
+      var v = utlegg[i].vedlegg || [];
+      for (var j = 0; j < v.length; j++) {
+        try { ut[v[j].sti] = await hentKvittering(v[j].sti); }
+        catch (e) { console.warn("Kunne ikke hente kvittering", v[j].sti, e); }
+      }
+    }
+    return ut;
+  }
+
+  async function hentKvittering(sti) {
+    if (!kvittCache[sti]) kvittCache[sti] = await backend.lesFil(sti);
+    return kvittCache[sti];
+  }
+
+  /**
+   * Laster opp et kvitteringsbilde (allerede komprimert til JPEG i appen) og knytter det til utlegget.
+   * bilde: { buffer (ArrayBuffer), navn, bredde, hoyde }
+   */
+  async function leggTilKvittering(utleggId, bilde) {
+    var u0 = await sikreUlast("utlegg", utleggId);
+    if ((u0.vedlegg || []).length >= 4) throw Valideringsfeil("Maks fire bilder per utlegg.");
+    var sti = KVITT_MAPPE + "/" + (u0.dato || idag()) + " " + utleggId + "-" + Date.now().toString(36) + ".jpg";
+    await backend.skrivFil(sti, bilde.buffer, "image/jpeg");
+    kvittCache[sti] = bilde.buffer;
+    var v = { sti: sti, navn: String(bilde.navn || "kvittering.jpg").slice(0, 80), type: "image/jpeg", storrelse: bilde.buffer.byteLength, bredde: bilde.bredde || null, hoyde: bilde.hoyde || null, lagt: naa() };
+    return endre(function (d) {
+      var x = d.utlegg.find(function (y) { return y.id === utleggId; });
+      if (!x) throw Valideringsfeil("Utlegget finnes ikke lenger.");
+      if (!erUfakturert(x, d)) throw Valideringsfeil("Utlegget er sendt til regnskap og kan ikke endres.");
+      x.vedlegg = (x.vedlegg || []).concat([v]);
+      return v;
+    });
+  }
+
+  async function fjernKvittering(utleggId, sti) {
+    await sikreUlast("utlegg", utleggId);
+    await endre(function (d) {
+      var x = d.utlegg.find(function (y) { return y.id === utleggId; });
+      if (x) x.vedlegg = (x.vedlegg || []).filter(function (v) { return v.sti !== sti; });
+    });
+    delete kvittCache[sti];
+    try { await backend.slettFil(sti); } catch (e) { console.warn("Kunne ikke slette kvitteringsfila", sti, e); }
   }
 
   function nesteSaksnr(aar) {
@@ -699,13 +760,19 @@
   }
 
   async function slettUtlegg(id) {
-    await sikreUlast("utlegg", id);
-    return endre(function (d) {
+    var u0 = await sikreUlast("utlegg", id);
+    var stier = (u0.vedlegg || []).map(function (v) { return v.sti; });
+    var res = await endre(function (d) {
       var u = d.utlegg.find(function (x) { return x.id === id; });
       if (u && !erUfakturert(u, d)) throw Valideringsfeil("Utlegget er sendt til regnskap og kan ikke slettes.");
       d.utlegg = d.utlegg.filter(function (x) { return x.id !== id; });
       d.batcher.forEach(function (b) { if (!b.sendt) b.utleggIder = (b.utleggIder || []).filter(function (x) { return x !== id; }); });
     });
+    for (var i = 0; i < stier.length; i++) {
+      delete kvittCache[stier[i]];
+      try { await backend.slettFil(stier[i]); } catch (e) { console.warn("Kunne ikke slette kvitteringsfila", stier[i], e); }
+    }
+    return res;
   }
 
   var KUNDEFELT = ["navn", "orgnr", "kontaktperson", "epost", "telefon", "fakturaadresse", "fakturaEpost", "fakturaMerkes"];
@@ -1048,6 +1115,9 @@
     var buffer = await regenererNaa();
     if (!buffer) throw Valideringsfeil("Det er ingen ufakturerte linjer å sende.");
     // Lås nøyaktig linjene som ligger i vedlegget som sendes.
+    if (backend.navn === "onedrive" && buffer.byteLength > 2.9 * 1024 * 1024) {
+      throw Valideringsfeil("Fila er for stor til «Send nå» (mange kvitteringsbilder). Den sendes automatisk som vanlig, eller du kan sende den fra OneDrive: Timeføring › Til regnskap.");
+    }
     var iVedlegg = await linjeIderIXlsx(buffer);
     var dato = idag();
     var navn = "Faktureringsgrunnlag " + dato + ".xlsx";
@@ -1131,6 +1201,9 @@
     leggTilUtlegg: leggTilUtlegg,
     endreUtlegg: endreUtlegg,
     slettUtlegg: slettUtlegg,
+    leggTilKvittering: leggTilKvittering,
+    fjernKvittering: fjernKvittering,
+    hentKvittering: hentKvittering,
     opprettKunde: opprettKunde,
     endreKunde: endreKunde,
     opprettSak: opprettSak,

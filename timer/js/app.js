@@ -57,6 +57,8 @@
     faktura: '<rect x="4" y="4" width="16" height="16"/><path d="M4 10h16M10 10v10"/>',
     innst: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><rect x="13" y="5" width="4" height="4"/><rect x="7" y="15" width="4" height="4"/>',
     pluss: '<path d="M12 5v14M5 12h14"/>',
+    kamera: '<path d="M4 8h3.5l1.5-2h6l1.5 2H20v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
+    binders: '<path d="M8 12.5l5.5-5.5a2.8 2.8 0 0 1 4 4L10 18.5a4.2 4.2 0 0 1-6-6L11 5.5"/>',
     mer: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
     rapport: '<path d="M4 20h16"/><path d="M7 16v-5M12 16V6M17 16v-8"/>',
     ut: '<path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
@@ -137,7 +139,7 @@
 
   var FIRMA = { navn: "Advokat Geir Frøholm AS", orgnr: "929 196 325" };
   // VERSJON vises i menyen og må økes sammen med ?v= i index.html ved hver publisering, så nettleseren henter nye filer.
-  var VERSJON = "2026-12-16.4";
+  var VERSJON = "2026-12-20.1";
   var OPPHAV = "© 2026 Mathias Frøholm · Alle rettigheter forbeholdt";
   function prisGrenser() {
     var O = window.Oppdrag || {};
@@ -433,6 +435,111 @@
   try { sistBrukteSak = sessionStorage.getItem("timer.sistSak"); } catch (e) { /* */ }
   function huskSak(id) { sistBrukteSak = id; try { sessionStorage.setItem("timer.sistSak", id); } catch (e) { /* */ } }
 
+  // ---------------- Kvittering på utlegg (bilde) ----------------
+  /** Skalerer bildet ned (maks 1400 px) og lagrer som JPEG, så Excel-fila til regnskap ikke blir for stor. */
+  async function komprimerBilde(fil) {
+    if (!/^image\//i.test(fil.type || "") || typeof createImageBitmap !== "function") throw new Error("Bare bilder kan legges ved. Ta et bilde eller et skjermbilde av kvitteringen.");
+    var bmp;
+    try { bmp = await createImageBitmap(fil, { imageOrientation: "from-image" }); }
+    catch (e) { try { bmp = await createImageBitmap(fil); } catch (e2) { throw new Error("Bildet kunne ikke leses. Prøv et JPG- eller PNG-bilde."); } }
+    var sk = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * sk)); c.height = Math.max(1, Math.round(bmp.height * sk));
+    var ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    var blob = await new Promise(function (ok) { c.toBlob(ok, "image/jpeg", 0.72); });
+    if (!blob) throw new Error("Bildet kunne ikke gjøres om til JPEG.");
+    return { buffer: await blob.arrayBuffer(), navn: String(fil.name || "kvittering").replace(/\.[^.]+$/, "") + ".jpg", bredde: c.width, hoyde: c.height };
+  }
+
+  function visKvittering(buffer, tittel) {
+    var url = URL.createObjectURL(new Blob([buffer], { type: "image/jpeg" }));
+    aapneDialog({ tittel: tittel || "Kvittering", klasse: "dialog-kvittering",
+      innhold: el("img", { class: "kvittering-stor", src: url, alt: "Bilde av kvitteringen" }),
+      vedLukk: function () { URL.revokeObjectURL(url); } });
+  }
+
+  /**
+   * Boks i utleggsskjemaet. For et nytt utlegg holdes bildene her til utlegget er lagret (lastOpp).
+   * For et utlegg som finnes fra før lastes bildet opp med en gang.
+   */
+  function kvitteringsBoks(linje) {
+    var utleggId = linje ? linje.id : null;
+    var ventende = [];   // { buffer, navn, bredde, hoyde }
+    var urler = [];
+    var liste = el("ul", { class: "kvitt-liste" });
+    var status = el("p", { class: "felt-hint", "aria-live": "polite" });
+    var inputId = uid("kv");
+    var input = el("input", { type: "file", id: inputId, accept: "image/*", multiple: true, class: "kvitt-input" });
+    var knapp = el("label", { for: inputId, class: "knapp sekundaer kvitt-knapp" }, ikon("kamera"), "Ta bilde eller legg ved kvittering");
+    var wrap = el("div", { class: "felt kvitt" }, el("p", { class: "kvitt-etikett" }, "Kvittering"), liste, input, knapp, status);
+
+    function gjeldende() {
+      if (!utleggId) return [];
+      var u = Store.data().utlegg.find(function (x) { return x.id === utleggId; });
+      return (u && u.vedlegg) || [];
+    }
+    function mini(hentBuffer, navn, fjern) {
+      var img = el("img", { class: "kvitt-mini", alt: "" });
+      var vis = el("button", { type: "button", class: "kvitt-vis", "aria-label": "Vis kvittering " + navn }, img);
+      var buf = null;
+      Promise.resolve().then(hentBuffer).then(function (b) {
+        buf = b;
+        var url = URL.createObjectURL(new Blob([b], { type: "image/jpeg" }));
+        urler.push(url); img.src = url;
+      }).catch(function () { vis.textContent = "Bildet kunne ikke hentes"; });
+      vis.addEventListener("click", function () { if (buf) visKvittering(buf, "Kvittering"); });
+      return el("li", { class: "kvitt-rad" }, vis,
+        el("button", { type: "button", class: "knapp tekst fare liten", onclick: fjern, "aria-label": "Fjern kvittering " + navn }, "Fjern"));
+    }
+    function tegn() {
+      urler.forEach(function (u) { URL.revokeObjectURL(u); }); urler = [];
+      tom(liste);
+      gjeldende().forEach(function (v) {
+        liste.appendChild(mini(function () { return Store.hentKvittering(v.sti); }, v.navn, async function () {
+          try { await Store.fjernKvittering(utleggId, v.sti); tegn(); toast("Kvitteringen er fjernet.", "ok"); }
+          catch (e) { toast(feilTekst(e), "feil"); }
+        }));
+      });
+      ventende.forEach(function (b, i) {
+        liste.appendChild(mini(function () { return b.buffer; }, b.navn, function () { ventende.splice(i, 1); tegn(); }));
+      });
+      var n = gjeldende().length + ventende.length;
+      status.textContent = n ? (utleggId ? "" : "Bildet lagres sammen med utlegget.") : "Bildet følger med i Excel-fila til regnskap. Kun bilder (ikke PDF).";
+      knapp.lastChild.textContent = n ? "Legg ved ett bilde til" : "Ta bilde eller legg ved kvittering";
+      knapp.hidden = n >= 4;
+    }
+    input.addEventListener("change", async function () {
+      var filer = Array.prototype.slice.call(input.files || []);
+      input.value = "";
+      for (var i = 0; i < filer.length; i++) {
+        if (gjeldende().length + ventende.length >= 4) { toast("Maks fire bilder per utlegg.", "info"); break; }
+        try {
+          status.textContent = "Behandler bildet …";
+          var b = await komprimerBilde(filer[i]);
+          if (utleggId) { await Store.leggTilKvittering(utleggId, b); toast("Kvitteringen er lagt ved.", "ok"); }
+          else ventende.push(b);
+        } catch (e) { toast(feilTekst(e), "feil"); }
+      }
+      tegn();
+    });
+    tegn();
+    wrap.antall = function () { return gjeldende().length + ventende.length; };
+    /** Laster opp bildene som venter, etter at et nytt utlegg er lagret. Returnerer antall som feilet. */
+    wrap.lastOpp = async function (id) {
+      var feil = 0;
+      utleggId = id;
+      var ko = ventende; ventende = [];
+      for (var i = 0; i < ko.length; i++) {
+        try { await Store.leggTilKvittering(id, ko[i]); } catch (e) { console.error(e); feil++; }
+      }
+      return feil;
+    };
+    wrap.nullstill = function () { utleggId = null; ventende = []; tegn(); };
+    return wrap;
+  }
+
   function foringsskjema(o) {
     o = o || {};
     var linje = o.linje || null;
@@ -445,9 +552,9 @@
       var tId = uid("type");
       typeVelger = el("div", { class: "segment", role: "radiogroup", "aria-label": "Type føring" },
         el("input", { type: "radio", name: tId, id: tId + "-t", value: "time", checked: type === "time" }),
-        el("label", { for: tId + "-t" }, "Tid"),
+        el("label", { for: tId + "-t" }, "Timer"),
         el("input", { type: "radio", name: tId, id: tId + "-u", value: "utlegg", checked: type === "utlegg" }),
-        el("label", { for: tId + "-u" }, "Utlegg"));
+        el("label", { for: tId + "-u" }, "Utlegg / kvittering"));
       typeVelger.addEventListener("change", function (e) { type = e.target.value; byggFelter(); });
     }
 
@@ -463,6 +570,7 @@
     var satsF = felt({ etikett: "Timesats", verdi: linje && linje.sats != null ? String(linje.sats) : "", inputmode: "decimal", hint: "Hentes fra saken. Endre bare ved avvikende sats.", klasse: "felt-sats" });
     var belopF = felt({ etikett: "Beløp (kr)", verdi: linje && linje.belop != null ? String(linje.belop).replace(".", ",") : "", inputmode: "decimal", paakrevd: true });
     var mvaF = bryter({ etikett: "MVA-pliktig utlegg", verdi: linje ? !!linje.mvaPliktig : false });
+    var kvittF = kvitteringsBoks(linje && linje.belop !== undefined ? linje : null);
     // Kjøregodtgjørelse etter statens sats (se js/satser.js)
     var redigererTime = !!(linje && type === "time");
     var kmF = felt({ etikett: "Kjøring (km)", verdi: linje && linje.km != null ? tTall(linje.km) : "", inputmode: "decimal", placeholder: "f.eks. 42", klasse: "felt-km",
@@ -481,6 +589,8 @@
     function oppdaterKm() {
       var k = kmBeregn();
       kmF.settFeil(k.feil || "");
+      // Kjøregodtgjørelse trenger ingen kvittering.
+      kvittF.hidden = type !== "utlegg" || !(k.tom || k.feil);
       if (k.tom || k.feil) {
         kmInfo.textContent = "";
         if (type === "utlegg" && belopF.input.readOnly) { belopF.input.readOnly = false; }
@@ -523,6 +633,7 @@
         lagre.textContent = linje ? "Lagre endringer" : "Lagre føring";
       } else {
         felterBoks.appendChild(el("div", { class: "foring-grid" }, sakF, datoF, belopF, beskrF));
+        felterBoks.appendChild(kvittF);
         felterBoks.appendChild(kmF);
         felterBoks.appendChild(el("div", { class: "foring-bunn" }, mvaF));
         lagre.textContent = linje ? "Lagre endringer" : "Lagre utlegg";
@@ -588,10 +699,17 @@
           });
           res.kmLagret = kmT;
         }
+        if (!linje && type === "utlegg" && !kvittF.hidden && kvittF.antall()) {
+          var antKv = kvittF.antall();
+          var feilKv = await kvittF.lastOpp(res.id);
+          if (feilKv) toast("Utlegget er lagret, men " + (feilKv === antKv ? "kvitteringen" : feilKv + " av bildene") + " kunne ikke lastes opp. Åpne utlegget under «Førte timer» og legg ved bildet på nytt.", "feil");
+          else res.kvitteringer = antKv;
+        }
         huskSak(sid);
         if (o.vedLagret) o.vedLagret(res, type);
         if (!linje && o.nullstill !== false) {
           timerF.input.value = ""; beskrF.input.value = ""; belopF.input.value = ""; kmF.input.value = ""; belopF.input.readOnly = false; kmInfo.textContent = "";
+          kvittF.nullstill(); kvittF.hidden = type !== "utlegg";
           oppdaterSum();
         }
       } catch (err) {
@@ -645,7 +763,7 @@
       vedLagret: function (res, type) {
         sistFort = { id: res.id, utlegg: type === "utlegg" };
         if (visning && visning.oppdater) visning.oppdater();
-        var tekst = (type === "utlegg" ? "Utlegget er lagret: " : "Føringen er lagret: ") + linjeTekst(res) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + ".";
+        var tekst = (type === "utlegg" ? "Utlegget er lagret: " : "Føringen er lagret: ") + linjeTekst(res) + (res.kmLagret ? " + " + tTall(res.kmLagret.km) + " km (" + kr(res.kmLagret.belop) + ")" : "") + (res.kvitteringer ? ", med kvittering" : "") + ".";
         if (fortsett) {
           fortsett = false;
           kvittering.textContent = tekst + " Du kan føre neste.";
@@ -659,7 +777,7 @@
     }));
     // Hvilken knapp som ble brukt avgjør om dialogen blir stående. Enter i et felt = «Lagre føring».
     skjema.addEventListener("click", function (e) { if (e.target && e.target.type === "submit") fortsett = e.target === flere; }, true);
-    h = aapneDialog({ tittel: "Før timer", innhold: [kvittering, skjema], klasse: "dialog-foring" });
+    h = aapneDialog({ tittel: forhånd && forhånd.type === "utlegg" ? "Før utlegg" : "Før timer eller utlegg", innhold: [kvittering, skjema], klasse: "dialog-foring" });
     skjema.fokuser();
   }
 
@@ -1176,7 +1294,10 @@
       el("span", { class: "linje-hoved" },
         el("span", { class: "linje-klient" }, s ? kundeNavn(s.kundeId) : "(ukjent sak)"),
         el("span", { class: "linje-sak" }, valg.visDato ? el("span", { class: "linje-dato" }, dato(l.dato) + " · ") : null, s ? s.saksnr : "", el("span", { class: "linje-saknavn" }, s ? " " + s.navn : "")),
-        el("span", { class: "linje-beskr" }, (erUtlegg ? "Utlegg: " : "") + (l.beskrivelse || "Uten beskrivelse"))),
+        el("span", { class: "linje-beskr" }, (erUtlegg ? "Utlegg: " : "") + (l.beskrivelse || "Uten beskrivelse")),
+        erUtlegg && l.km == null ? ((l.vedlegg || []).length
+          ? el("span", { class: "linje-kvitt" }, ikon("binders", "ikon-liten"), (l.vedlegg.length === 1 ? "Kvittering lagt ved" : l.vedlegg.length + " kvitteringer lagt ved"))
+          : (last ? null : el("span", { class: "linje-kvitt mangler" }, ikon("advarsel", "ikon-liten"), "Mangler kvittering"))) : null),
       el("span", { class: "linje-meta" },
         el("span", { class: "linje-tall" }, erUtlegg ? kr(l.belop) : t(l.timer)),
         el("span", { class: "linje-status" }, last ? ikon("las", "ikon-liten") : null, statusChip(l)),
@@ -1327,6 +1448,7 @@
     node.appendChild(el("section", { class: "panel panel-forte-topp" },
       el("div", { class: "forte-handlinger" },
         el("button", { type: "button", class: "knapp messing", onclick: function () { hurtigforing(); } }, ikon("pluss"), "Før timer"),
+        el("button", { type: "button", class: "knapp sekundaer", onclick: function () { hurtigforing({ type: "utlegg" }); } }, ikon("kamera"), "Før utlegg med kvittering"),
         el("button", { type: "button", class: "knapp sekundaer", onclick: function () { klokkeDialog(); } }, ikon("klokke"), "Stoppeklokke")),
       el("p", { class: "forte-hjelp" }, "Her ser du det som er ført. Trykk på en linje for å endre den, eller på «Flytt» hvis den er ført på feil klient eller sak. Linjer som er sendt til regnskap er låst."),
       sistOmr));
@@ -2430,6 +2552,7 @@
     var mottaker = i.mottakerNavn || "mottakeren";
     var steg = [
       ["Før timer og utlegg", "På PC eller mobil. Alt lagres i OneDrive under «Timeføring» – ikke i nettleseren. Kjøring føres i km og faktureres etter statens sats (med mva)."],
+      ["Utlegg med kvittering", "Trykk «Før timer» og velg «Utlegg / kvittering» øverst. Ta bilde av kvitteringen med mobilen, eller legg ved et bilde. Bildet følger med i Excel-fila til regnskap."],
       ["Rett opp feil under «Førte timer»", "Trykk på en linje for å endre den, eller «Flytt» for å legge den på riktig klient og sak. Det går bare før linjen er sendt til regnskap."],
       ["Løpende fil i OneDrive", "Timeføring › Til regnskap › Faktureringsgrunnlag.xlsx oppdateres automatisk med alle ufakturerte linjer."],
       ["Sendes automatisk til View", stor(rytmeTekst(i)) + " kl. 07:00 sender flyten i Microsoft 365 fila til " + mottaker + " hos View og flytter den til Timeføring › Sendt. Neste gang: " + sendeTidTekst(Store.nesteSending()) + "."],

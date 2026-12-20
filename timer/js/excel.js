@@ -291,7 +291,8 @@
     ws.headerFooter = { oddFooter: "&L&8" + FIRMA + "&C&8&A&R&8Side &P av &N" };
   }
 
-  function lagXlsx(data, innstillinger) {
+  function lagXlsx(data, innstillinger, opt) {
+    var bilder = (opt && opt.bilder) || {};   // sti -> ArrayBuffer (kvitteringsbilder, JPEG)
     var ExcelJS = root.ExcelJS;
     if (!ExcelJS) return Promise.reject(new Error("ExcelJS er ikke lastet."));
     var g;
@@ -430,8 +431,23 @@
       { key: "beskrivelse", navn: "Beskrivelse", bredde: 50, bryt: true },
       { key: "belop", navn: "Beløp", bredde: 14, fmt: FMT_BELOP, just: "right" },
       { key: "mva", navn: "MVA-pliktig", bredde: 12, just: "center" },
+      { key: "kvittering", navn: "Kvittering", bredde: 22, bryt: true },
       { key: "id", navn: "Linje-ID", bredde: 16, innrykk: true }
     ];
+    var kvittNr = 0;          // løpenummer for kvitteringer i arket «Kvitteringer»
+    var kvittListe = [];      // { nr, linje (grunnlagslinje), vedlegg }
+    function kvittTekst(l) {
+      var u = l.linje;
+      if (u.km != null) return "Ikke nødvendig (kjøring)";
+      var v = (u.vedlegg || []);
+      if (!v.length) return "Mangler";
+      return v.map(function (x) {
+        if (!bilder[x.sti]) return "Bilde kunne ikke hentes";
+        kvittNr++;
+        kvittListe.push({ nr: kvittNr, linje: l, vedlegg: x });
+        return "Nr. " + kvittNr + " i arket Kvitteringer";
+      }).join("\n");
+    }
     var ws3 = wb.addWorksheet("Utlegg", { properties: { tabColor: { argb: FARGE.messing } } });
     settKolonner(ws3, uDefs);
     hr = tittelblokk(ws3, uDefs.length, "utlegg", info);
@@ -441,7 +457,7 @@
     r = hr + 1;
     g.linjer.utlegg.forEach(function (l) {
       var u = l.linje;
-      skrivRad(ws3, r, uDefs, [excelDato(u.dato), l.kunde.navn || "", l.sak.saksnr || "", u.beskrivelse || "", l.belop, u.mvaPliktig ? "Ja" : "Nei", u.id || ""]);
+      skrivRad(ws3, r, uDefs, [excelDato(u.dato), l.kunde.navn || "", l.sak.saksnr || "", u.beskrivelse || "", l.belop, u.mvaPliktig ? "Ja" : "Nei", kvittTekst(l), u.id || ""]);
       r++;
     });
     if (!g.linjer.utlegg.length) { skrivRad(ws3, r, uDefs, [null, "Ingen utlegg"], { kursiv: true, farge: FARGE.graa }); r++; }
@@ -494,6 +510,39 @@
       ws.getColumn(1).eachCell(function (c, rn) { if (rn > 5 && typeof c.value === "number") c.numFmt = "0"; });
       ws.getColumn(3).eachCell(function (c, rn) { if (rn > 5 && typeof c.value === "string") c.numFmt = "@"; });
     });
+
+    /* ---------- Ark 5: Kvitteringer (bilder av kvitteringer på utlegg) ---------- */
+    if (kvittListe.length) {
+      var ws5 = wb.addWorksheet("Kvitteringer", { properties: { tabColor: { argb: FARGE.messing } } });
+      ws5.columns = [{ width: 8 }, { width: 12 }, { width: 28 }, { width: 10 }, { width: 44 }, { width: 14 }];
+      var kr5 = tittelblokk(ws5, 6, "kvitteringer for utlegg", info);
+      ws5.views = [{ showGridLines: false, zoomScale: 100 }];
+      var RAD_PX = 20;
+      kvittListe.forEach(function (k) {
+        var u = k.linje.linje;
+        var rad = ws5.getRow(kr5);
+        ["Nr. " + k.nr, excelDato(u.dato), k.linje.kunde.navn || "", k.linje.sak.saksnr || "", u.beskrivelse || "", k.linje.belop].forEach(function (v, i) {
+          var c = rad.getCell(i + 1);
+          c.value = v;
+          c.font = { name: FONT, size: 10, bold: true, color: { argb: FARGE.hvit } };
+          c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: FARGE.gronn } };
+          c.alignment = { vertical: "middle", horizontal: i === 5 ? "right" : "left" };
+          if (i === 1) c.numFmt = FMT_DATO;
+          if (i === 5) c.numFmt = FMT_BELOP;
+        });
+        rad.height = 18;
+        // Bildet skaleres til maks 520 × 720 punkter på skjerm, med riktig sideforhold.
+        var b = Number(k.vedlegg.bredde) || 600, h = Number(k.vedlegg.hoyde) || 800;
+        var sk = Math.min(520 / b, 720 / h, 1);
+        var bw = Math.round(b * sk), bh = Math.round(h * sk);
+        var id = wb.addImage({ buffer: bilder[k.vedlegg.sti], extension: "jpeg" });
+        ws5.addImage(id, { tl: { col: 0.2, row: kr5 + 0.3 }, ext: { width: bw, height: bh }, editAs: "oneCell" });
+        var rader = Math.ceil(bh / RAD_PX) + 2;
+        for (var i = 1; i <= rader; i++) ws5.getRow(kr5 + i).height = 15;
+        kr5 += rader + 1;
+      });
+      ws5.pageSetup = { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    }
 
     wb.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: "visible" }];
 

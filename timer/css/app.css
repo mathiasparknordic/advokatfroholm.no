@@ -867,3 +867,22 @@ kbd { font: inherit; font-size: 11px; font-weight: 600; border: 1px solid curren
 /* Plass til saklista i korte dialoger, så den ikke må rulles i et lite felt. */
 .dialog-flytt .flytt, .dialog .klokke:has(.kombo:not([hidden])) { min-height: 440px; align-content: start; }
 .liste-valg-gruppe { display: inline-flex; align-items: center; gap: 8px; }
+
+/* ---------- Kvittering på utlegg ---------- */
+.kvitt { display: grid; gap: 8px; }
+.kvitt[hidden] { display: none; }
+.kvitt-etikett { margin: 0; font-weight: 600; font-size: 14px; color: var(--gronn); }
+.kvitt-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.kvitt-knapp { display: inline-flex; align-items: center; gap: 10px; justify-self: start; cursor: pointer; }
+.kvitt-knapp[hidden] { display: none; }
+.kvitt-input:focus-visible + .kvitt-knapp { outline: 2px solid var(--messing); outline-offset: 2px; }
+.kvitt-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.kvitt-liste:empty { display: none; }
+.kvitt-rad { display: grid; justify-items: center; gap: 2px; }
+.kvitt-vis { padding: 0; border: 1px solid var(--linje); background: var(--lys); width: 84px; height: 104px; cursor: zoom-in; font-size: 12px; color: var(--demp); }
+.kvitt-mini { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dialog.dialog-kvittering { width: min(760px, calc(100vw - 32px)); }
+.kvittering-stor { display: block; max-width: 100%; max-height: 75vh; margin: 0 auto; }
+.linje-kvitt { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--demp); }
+.linje-kvitt.mangler { color: #8A4B08; font-weight: 600; }
+@media (max-width: 640px) { .kvitt-knapp { justify-self: stretch; justify-content: center; } }
